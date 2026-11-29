@@ -22,6 +22,17 @@ use function http_build_query;
 
 abstract class AbstractAuthorizeGrant extends AbstractGrant
 {
+    protected ?string $issuer = null;
+
+    /**
+     * Set the issuer identifier of the authorization server. When set, it is
+     * added as the "iss" parameter of authorization responses (RFC 9207).
+     */
+    public function setIssuer(?string $issuer): void
+    {
+        $this->issuer = $issuer;
+    }
+
     /**
      * @param array<array-key,mixed> $params
      */
@@ -30,6 +41,22 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant
         $uri .= str_contains($uri, $queryDelimiter) ? '&' : $queryDelimiter;
 
         return $uri . http_build_query($params);
+    }
+
+    /**
+     * Add the issuer identifier to the parameters of an authorization response.
+     *
+     * @param array<array-key,mixed> $params
+     *
+     * @return array<array-key,mixed>
+     */
+    protected function withIssuer(array $params): array
+    {
+        if ($this->issuer !== null) {
+            $params['iss'] = $this->issuer;
+        }
+
+        return $params;
     }
 
     protected function createAuthorizationRequest(): AuthorizationRequestInterface

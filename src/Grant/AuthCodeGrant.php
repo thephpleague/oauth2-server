@@ -285,7 +285,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             $this->getQueryStringParameter('scope', $request, $this->defaultScope),
             $this->makeRedirectUri(
                 $redirectUri ?? $this->getClientRedirectUri($client),
-                $stateParameter !== null ? ['state' => $stateParameter] : []
+                $this->withIssuer($stateParameter !== null ? ['state' => $stateParameter] : [])
             )
         );
 
@@ -385,10 +385,10 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             $response->setRedirectUri(
                 $this->makeRedirectUri(
                     $finalRedirectUri,
-                    [
+                    $this->withIssuer([
                         'code'  => $this->encrypt($jsonPayload),
                         'state' => $authorizationRequest->getState(),
-                    ]
+                    ])
                 )
             );
 
@@ -400,9 +400,9 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             'The user denied the request',
             $this->makeRedirectUri(
                 $finalRedirectUri,
-                [
+                $this->withIssuer([
                     'state' => $authorizationRequest->getState(),
-                ]
+                ])
             )
         );
     }

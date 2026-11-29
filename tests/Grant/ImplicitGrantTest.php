@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LeagueTests\Grant;
 
 use DateInterval;
+use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -454,6 +455,111 @@ class ImplicitGrantTest extends TestCase
         $this->expectException(LogicException::class);
 
         $grant->setRefreshTokenRepository($refreshTokenRepositoryMock);
+    }
+
+    public function testValidateAuthorizationRequestInvalidScopesWithIssuer(): void
+    {
+        $client = new ClientEntity();
+        $client->setRedirectUri(self::REDIRECT_URI);
+
+        $clientRepositoryMock = $this->getMockBuilder(ClientRepositoryInterface::class)->getMock();
+        $clientRepositoryMock->method('getClientEntity')->willReturn($client);
+
+        $scopeRepositoryMock = $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock();
+        $scopeRepositoryMock->method('getScopeEntityByIdentifier')->willReturn(null);
+
+        $grant = new ImplicitGrant(new DateInterval('PT10M'));
+
+        $grant->setClientRepository($clientRepositoryMock);
+        $grant->setScopeRepository($scopeRepositoryMock);
+        $grant->setDefaultScope(self::DEFAULT_SCOPE);
+        $grant->setIssuer('https://as.example.com');
+
+        $request = (new ServerRequest())->withQueryParams([
+            'response_type' => 'token',
+            'client_id' => 'foo',
+            'redirect_uri' => self::REDIRECT_URI,
+            'scope' => 'foo',
+            'state' => 'foo',
+        ]);
+
+        try {
+            $grant->validateAuthorizationRequest($request);
+        } catch (OAuthServerException $e) {
+            self::assertSame('invalid_scope', $e->getErrorType());
+            self::assertSame('https://foo/bar#state=foo&iss=https%3A%2F%2Fas.example.com', $e->getRedirectUri());
+
+            return;
+        }
+
+        self::fail('Did not throw expected exception');
+    }
+
+    public function testCompleteAuthorizationRequestWithIssuer(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('identifier');
+        $client->setRedirectUri('https://foo/bar');
+
+        $authRequest = new AuthorizationRequest();
+        $authRequest->setAuthorizationApproved(true);
+        $authRequest->setClient($client);
+        $authRequest->setGrantTypeId('authorization_code');
+        $authRequest->setUser(new UserEntity());
+        $authRequest->setState('foo');
+
+        $accessToken = new AccessTokenEntity();
+        $accessToken->setClient($client);
+        $accessToken->setUserIdentifier('userId');
+
+        $accessTokenRepositoryMock = $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock();
+        $accessTokenRepositoryMock->method('getNewToken')->willReturn($accessToken);
+        $accessTokenRepositoryMock->method('persistNewAccessToken')->willReturnSelf();
+
+        $scopeRepositoryMock = $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock();
+        $scopeRepositoryMock->method('finalizeScopes')->willReturnArgument(0);
+
+        $grant = new ImplicitGrant(new DateInterval('PT10M'));
+        $grant->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
+        $grant->setAccessTokenRepository($accessTokenRepositoryMock);
+        $grant->setScopeRepository($scopeRepositoryMock);
+        $grant->setIssuer('https://as.example.com');
+
+        $response = $grant->completeAuthorizationRequest($authRequest)->generateHttpResponse(new Response());
+
+        parse_str((string) parse_url($response->getHeaderLine('Location'), PHP_URL_FRAGMENT), $params);
+
+        self::assertArrayHasKey('access_token', $params);
+        self::assertSame('foo', $params['state']);
+        self::assertSame('https://as.example.com', $params['iss']);
+    }
+
+    public function testCompleteAuthorizationRequestDeniedWithIssuer(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('clientId');
+        $client->setRedirectUri('https://foo/bar');
+
+        $authRequest = new AuthorizationRequest();
+        $authRequest->setAuthorizationApproved(false);
+        $authRequest->setClient($client);
+        $authRequest->setGrantTypeId('authorization_code');
+        $authRequest->setUser(new UserEntity());
+        $authRequest->setState('foo');
+
+        $grant = new ImplicitGrant(new DateInterval('PT10M'));
+        $grant->setIssuer('https://as.example.com');
+
+        try {
+            $grant->completeAuthorizationRequest($authRequest);
+        } catch (OAuthServerException $e) {
+            self::assertSame('access_denied', $e->getErrorType());
+            self::assertSame('https://foo/bar#state=foo&iss=https%3A%2F%2Fas.example.com', $e->getRedirectUri());
+
+            return;
+        }
+
+        self::fail('Did not throw expected exception');
     }
 
     public function testCompleteAuthorizationRequestNoUser(): void
