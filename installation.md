@@ -46,15 +46,15 @@ or use your passphrase if provided on private key generation:
 openssl rsa -in private.key -passin pass:_passphrase_ -pubout -out public.key
 ~~~
 
-The private key must be kept secret (i.e. out of the web-root of the authorization server). The authorization server also requires the public key.
+Pass the private key to `AuthorizationServer` to sign access tokens. Keep it secret and outside the web root.
 
-If a passphrase has been used to generate private key it must be provided to the authorization server.
+If you protected the private key with a passphrase, supply it when loading the key.
 
-The public key should be distributed to any services (for example resource servers) that validate access tokens.
+Pass the corresponding public key to `ResourceServer` to verify access token signatures.
 
 ## Generating encryption keys
 
-Encryption keys are used to encrypt authorization and refresh codes. The `AuthorizationServer` accepts two kinds of encryption keys, a `string` password or a `\Defuse\Crypto\Key` object from the [Secure PHP Encryption Library](https://github.com/defuse/php-encryption).
+`AuthorizationServer` uses a separate encryption key to encrypt authorization codes and refresh tokens. It accepts a `string` password or a `\Defuse\Crypto\Key` object from the [Secure PHP Encryption Library](https://github.com/defuse/php-encryption).
 
 ### string password
 
