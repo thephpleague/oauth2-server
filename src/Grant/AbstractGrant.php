@@ -303,7 +303,12 @@ abstract class AbstractGrant implements GrantTypeInterface
         $value = $request[$parameter] ?? '';
 
         if (is_scalar($value)) {
-            $value = trim((string) $value);
+            $value = (string) $value;
+
+            // Whitespace is significant in these values
+            if ($parameter !== 'password' && $parameter !== 'state') {
+                $value = trim($value);
+            }
         } else {
             throw OAuthServerException::invalidRequest($parameter);
         }

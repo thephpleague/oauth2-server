@@ -124,10 +124,14 @@ class AuthCodeGrantTest extends TestCase
                 'response_type' => 'code',
                 'client_id'     => 'foo',
                 'redirect_uri'  => self::REDIRECT_URI,
+                'state'         => ' foo ',
             ]
         );
 
-        self::assertInstanceOf(AuthorizationRequest::class, $grant->validateAuthorizationRequest($request));
+        $authRequest = $grant->validateAuthorizationRequest($request);
+
+        self::assertInstanceOf(AuthorizationRequest::class, $authRequest);
+        self::assertSame(' foo ', $authRequest->getState());
     }
 
     public function testValidateAuthorizationRequestRedirectUriArray(): void
