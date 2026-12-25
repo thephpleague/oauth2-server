@@ -123,20 +123,6 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             throw OAuthServerException::invalidRequest('code', 'Issue decrypting the authorization code', $e);
         }
 
-        $codeVerifier = $this->getRequestParameter('code_verifier', $request);
-
-        // If a code challenge isn't present but a code verifier is, reject the request to block PKCE downgrade attack
-        if (!isset($authCodePayload->code_challenge) && $codeVerifier !== null) {
-            throw OAuthServerException::invalidRequest(
-                'code_challenge',
-                'code_verifier received when no code_challenge is present'
-            );
-        }
-
-        if (isset($authCodePayload->code_challenge)) {
-            $this->validateCodeChallenge($authCodePayload, $codeVerifier);
-        }
-
         // Issue and persist new access token
         $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
@@ -209,10 +195,6 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             throw OAuthServerException::invalidGrant('Authorization code has expired');
         }
 
-        if ($this->authCodeRepository->isAuthCodeRevoked($authCodePayload->auth_code_id) === true) {
-            throw OAuthServerException::invalidGrant('Authorization code has been revoked');
-        }
-
         if ($authCodePayload->client_id !== $client->getIdentifier()) {
             throw OAuthServerException::invalidRequest('code', 'Authorization code was not issued to this client');
         }
@@ -227,6 +209,25 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
         // If a redirect URI has been provided ensure it matches the stored redirect URI
         if ($redirectUri !== null && $authCodePayload->redirect_uri !== $redirectUri) {
             throw OAuthServerException::invalidRequest('redirect_uri', 'Invalid redirect URI');
+        }
+
+        $codeVerifier = $this->getRequestParameter('code_verifier', $request);
+
+        // If a code challenge isn't present but a code verifier is, reject the request to block PKCE downgrade attack
+        if (!isset($authCodePayload->code_challenge) && $codeVerifier !== null) {
+            throw OAuthServerException::invalidRequest(
+                'code_challenge',
+                'code_verifier received when no code_challenge is present'
+            );
+        }
+
+        if (isset($authCodePayload->code_challenge)) {
+            $this->validateCodeChallenge($authCodePayload, $codeVerifier);
+        }
+
+        // Repositories may use up the code or revoke its tokens here, so the request must be valid first
+        if ($this->authCodeRepository->isAuthCodeRevoked($authCodePayload->auth_code_id) === true) {
+            throw OAuthServerException::invalidGrant('Authorization code has been revoked');
         }
     }
 
