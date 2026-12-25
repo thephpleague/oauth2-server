@@ -123,7 +123,7 @@ class AuthorizationServer implements EmitterAwareInterface
             }
         }
 
-        throw OAuthServerException::unsupportedGrantType();
+        throw OAuthServerException::unsupportedResponseType();
     }
 
     /**

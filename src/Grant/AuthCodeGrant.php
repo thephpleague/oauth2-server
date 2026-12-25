@@ -243,10 +243,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
      */
     public function canRespondToAuthorizationRequest(ServerRequestInterface $request): bool
     {
-        return (
-            $request->getQueryParams()['response_type'] === 'code'
-            && isset($request->getQueryParams()['client_id'])
-        );
+        return $request->getQueryParams()['response_type'] === 'code';
     }
 
     /**
@@ -254,11 +251,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
      */
     public function validateAuthorizationRequest(ServerRequestInterface $request): AuthorizationRequestInterface
     {
-        $clientId = $this->getQueryStringParameter(
-            'client_id',
-            $request,
-            $this->getServerParameter('PHP_AUTH_USER', $request)
-        );
+        $clientId = $this->getQueryStringParameter('client_id', $request);
 
         if ($clientId === null) {
             throw OAuthServerException::invalidRequest('client_id');

@@ -333,9 +333,43 @@ class AuthorizationServerTest extends TestCase
         ]);
 
         $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(2);
+        $this->expectExceptionCode(15);
 
         $server->validateAuthorizationRequest($request);
+    }
+
+    public function testValidateAuthorizationRequestUnsupportedResponseType(): void
+    {
+        $server = new AuthorizationServer(
+            $this->getMockBuilder(ClientRepositoryInterface::class)->getMock(),
+            $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock(),
+            $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock(),
+            'file://' . __DIR__ . '/Stubs/private.key',
+            'file://' . __DIR__ . '/Stubs/public.key'
+        );
+
+        $server->enableGrantType(new AuthCodeGrant(
+            $this->getMockBuilder(AuthCodeRepositoryInterface::class)->getMock(),
+            $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock(),
+            new DateInterval('PT10M')
+        ));
+
+        $request = (new ServerRequest())->withQueryParams([
+            'response_type' => 'token',
+            'client_id' => 'foo',
+        ]);
+
+        try {
+            $server->validateAuthorizationRequest($request);
+        } catch (OAuthServerException $e) {
+            self::assertSame(15, $e->getCode());
+            self::assertSame('unsupported_response_type', $e->getErrorType());
+            self::assertSame(400, $e->getHttpStatusCode());
+
+            return;
+        }
+
+        self::fail('The expected exception was not thrown');
     }
 
     public function testValidateAuthorizationRequestWithoutResponseType(): void

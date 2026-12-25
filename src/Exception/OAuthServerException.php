@@ -266,6 +266,17 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Unsupported response type error.
+     */
+    public static function unsupportedResponseType(): static
+    {
+        $errorMessage = 'The authorization server does not support the requested response type.';
+        $hint = 'Check the `response_type` parameter';
+
+        return new static($errorMessage, 15, 'unsupported_response_type', 400, $hint);
+    }
+
+    /**
      * Generate a HTTP response.
      */
     public function generateHttpResponse(ResponseInterface $response, bool $useFragment = false, int $jsonOptions = 0): ResponseInterface
