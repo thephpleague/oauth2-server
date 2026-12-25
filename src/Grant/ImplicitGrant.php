@@ -82,10 +82,7 @@ class ImplicitGrant extends AbstractAuthorizeGrant
      */
     public function canRespondToAuthorizationRequest(ServerRequestInterface $request): bool
     {
-        return (
-            $request->getQueryParams()['response_type'] === 'token'
-            && isset($request->getQueryParams()['client_id'])
-        );
+        return $request->getQueryParams()['response_type'] === 'token';
     }
 
     /**
@@ -93,11 +90,7 @@ class ImplicitGrant extends AbstractAuthorizeGrant
      */
     public function validateAuthorizationRequest(ServerRequestInterface $request): AuthorizationRequestInterface
     {
-        $clientId = $this->getQueryStringParameter(
-            'client_id',
-            $request,
-            $this->getServerParameter('PHP_AUTH_USER', $request)
-        );
+        $clientId = $this->getQueryStringParameter('client_id', $request);
 
         if (is_null($clientId)) {
             throw OAuthServerException::invalidRequest('client_id');

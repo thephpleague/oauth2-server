@@ -74,7 +74,6 @@ class ImplicitGrantTest extends TestCase
 
         $request = (new ServerRequest())->withQueryParams([
             'response_type' => 'token',
-            'client_id'     => 'foo',
         ]);
 
         self::assertTrue($grant->canRespondToAuthorizationRequest($request));
@@ -137,7 +136,7 @@ class ImplicitGrantTest extends TestCase
         $grant = new ImplicitGrant(new DateInterval('PT10M'));
         $grant->setClientRepository($clientRepositoryMock);
 
-        $request = (new ServerRequest())->withQueryParams(['response_type' => 'token']);
+        $request = (new ServerRequest(['PHP_AUTH_USER' => 'foo']))->withQueryParams(['response_type' => 'token']);
 
         $this->expectException(OAuthServerException::class);
         $this->expectExceptionCode(3);
