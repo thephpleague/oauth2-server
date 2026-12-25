@@ -107,21 +107,21 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
 
         try {
             $authCodePayload = json_decode($this->decrypt($encryptedAuthCode));
-
-            $this->validateAuthorizationCode($authCodePayload, $client, $request);
-
-            $scopes = $this->scopeRepository->finalizeScopes(
-                $this->validateScopes($authCodePayload->scopes),
-                $this->getIdentifier(),
-                $client,
-                $authCodePayload->user_id,
-                $authCodePayload->auth_code_id
-            );
         } catch (InvalidArgumentException $e) {
             throw OAuthServerException::invalidGrant('Cannot validate the provided authorization code');
         } catch (LogicException $e) {
             throw OAuthServerException::invalidRequest('code', 'Issue decrypting the authorization code', $e);
         }
+
+        $this->validateAuthorizationCode($authCodePayload, $client, $request);
+
+        $scopes = $this->scopeRepository->finalizeScopes(
+            $this->validateScopes($authCodePayload->scopes),
+            $this->getIdentifier(),
+            $client,
+            $authCodePayload->user_id,
+            $authCodePayload->auth_code_id
+        );
 
         $codeVerifier = $this->getRequestParameter('code_verifier', $request);
 
