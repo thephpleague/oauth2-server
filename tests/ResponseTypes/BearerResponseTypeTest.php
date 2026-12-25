@@ -50,6 +50,7 @@ class BearerResponseTypeTest extends TestCase
         $refreshToken->setIdentifier('abcdef');
         $refreshToken->setAccessToken($accessToken);
         $refreshToken->setExpiryDateTime((new DateTimeImmutable())->add(new DateInterval('PT1H')));
+        $refreshToken->setScopeIdentifiers(['basic']);
 
         $responseType->setAccessToken($accessToken);
         $responseType->setRefreshToken($refreshToken);
@@ -93,6 +94,7 @@ class BearerResponseTypeTest extends TestCase
         $refreshToken->setIdentifier('abcdef');
         $refreshToken->setAccessToken($accessToken);
         $refreshToken->setExpiryDateTime((new DateTimeImmutable())->add(new DateInterval('PT1H')));
+        $refreshToken->setScopeIdentifiers(['basic']);
 
         $responseType->setAccessToken($accessToken);
         $responseType->setRefreshToken($refreshToken);
@@ -135,6 +137,7 @@ class BearerResponseTypeTest extends TestCase
         $refreshToken->setIdentifier('abcdef');
         $refreshToken->setAccessToken($accessToken);
         $refreshToken->setExpiryDateTime((new DateTimeImmutable())->add(new DateInterval('PT1H')));
+        $refreshToken->setScopeIdentifiers(['basic']);
 
         $responseType->setAccessToken($accessToken);
         $responseType->setRefreshToken($refreshToken);
@@ -180,6 +183,7 @@ class BearerResponseTypeTest extends TestCase
         $refreshToken->setIdentifier('abcdef');
         $refreshToken->setAccessToken($accessToken);
         $refreshToken->setExpiryDateTime((new DateTimeImmutable())->add(new DateInterval('PT1H')));
+        $refreshToken->setScopeIdentifiers(['basic']);
 
         $responseType->setAccessToken($accessToken);
         $responseType->setRefreshToken($refreshToken);
@@ -222,6 +226,7 @@ class BearerResponseTypeTest extends TestCase
         $refreshToken->setIdentifier('abcdef');
         $refreshToken->setAccessToken($accessToken);
         $refreshToken->setExpiryDateTime((new DateTimeImmutable())->add(new DateInterval('PT1H')));
+        $refreshToken->setScopeIdentifiers(['basic']);
 
         $responseType->setAccessToken($accessToken);
         $responseType->setRefreshToken($refreshToken);
@@ -317,6 +322,7 @@ class BearerResponseTypeTest extends TestCase
         $refreshToken->setIdentifier('abcdef');
         $refreshToken->setAccessToken($accessToken);
         $refreshToken->setExpiryDateTime((new DateTimeImmutable())->add(new DateInterval('PT1H')));
+        $refreshToken->setScopeIdentifiers(['basic']);
 
         $responseType->setAccessToken($accessToken);
         $responseType->setRefreshToken($refreshToken);

@@ -49,4 +49,18 @@ interface RefreshTokenEntityInterface
      * Get the access token that the refresh token was originally associated with.
      */
     public function getAccessToken(): AccessTokenEntityInterface;
+
+    /**
+     * Set the scope identifiers associated with the refresh token.
+     *
+     * @param string[] $scopeIdentifiers
+     */
+    public function setScopeIdentifiers(array $scopeIdentifiers): void;
+
+    /**
+     * Return an array of scope identifiers associated with the refresh token.
+     *
+     * @return string[]
+     */
+    public function getScopeIdentifiers(): array;
 }

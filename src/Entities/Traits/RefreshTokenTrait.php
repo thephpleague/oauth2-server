@@ -22,6 +22,11 @@ trait RefreshTokenTrait
     protected DateTimeImmutable $expiryDateTime;
 
     /**
+     * @var string[]
+     */
+    protected array $scopeIdentifiers;
+
+    /**
      * {@inheritdoc}
      */
     public function setAccessToken(AccessTokenEntityInterface $accessToken): void
@@ -51,5 +56,21 @@ trait RefreshTokenTrait
     public function setExpiryDateTime(DateTimeImmutable $dateTime): void
     {
         $this->expiryDateTime = $dateTime;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function setScopeIdentifiers(array $scopeIdentifiers): void
+    {
+        $this->scopeIdentifiers = $scopeIdentifiers;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getScopeIdentifiers(): array
+    {
+        return $this->scopeIdentifiers;
     }
 }

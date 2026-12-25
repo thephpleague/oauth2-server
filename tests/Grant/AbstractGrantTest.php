@@ -321,13 +321,18 @@ class AbstractGrantTest extends TestCase
         $abstractGrantReflection = new ReflectionClass($grantMock);
         $issueRefreshTokenMethod = $abstractGrantReflection->getMethod('issueRefreshToken');
 
+        $scope = new ScopeEntity();
+        $scope->setIdentifier('basic');
+
         $accessToken = new AccessTokenEntity();
         $accessToken->setClient(new ClientEntity());
+        $accessToken->addScope($scope);
 
         /** @var RefreshTokenEntityInterface $refreshToken */
         $refreshToken = $issueRefreshTokenMethod->invoke($grantMock, $accessToken);
 
         self::assertEquals($accessToken, $refreshToken->getAccessToken());
+        self::assertSame(['basic'], $refreshToken->getScopeIdentifiers());
     }
 
     public function testIssueNullRefreshToken(): void
