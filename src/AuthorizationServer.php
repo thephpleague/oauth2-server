@@ -133,7 +133,8 @@ class AuthorizationServer implements EmitterAwareInterface
         AuthorizationRequestInterface $authRequest,
         ResponseInterface $response
     ): ResponseInterface {
-        return $this->enabledGrantTypes[$authRequest->getGrantTypeId()]
+        // A copy, see respondToAccessTokenRequest()
+        return (clone $this->enabledGrantTypes[$authRequest->getGrantTypeId()])
             ->completeAuthorizationRequest($authRequest)
             ->generateHttpResponse($response);
     }
@@ -176,6 +177,10 @@ class AuthorizationServer implements EmitterAwareInterface
             if (!$grantType->canRespondToAccessTokenRequest($request)) {
                 continue;
             }
+
+            // Grants keep state while they issue a token. In a server that handles several requests at the same time in one
+            // process, for example with fibers, it must not end up in the token of another request.
+            $grantType = clone $grantType;
 
             $tokenResponse = $grantType->respondToAccessTokenRequest(
                 $request,

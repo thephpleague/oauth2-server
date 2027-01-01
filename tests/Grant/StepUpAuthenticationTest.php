@@ -8,6 +8,7 @@ use DateInterval;
 use DateTimeImmutable;
 use Defuse\Crypto\Crypto;
 use Defuse\Crypto\Key;
+use Fiber;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\AuthenticationContext;
@@ -69,6 +70,16 @@ class StepUpAuthenticationTest extends TestCase
     private bool $entityIsAware = true;
 
     /**
+     * Whether the repository waits for I/O, so that another request can run in the meantime
+     */
+    private bool $repositoryWaits = false;
+
+    /**
+     * A context that the repository sets on new tokens itself
+     */
+    private ?AuthenticationContext $contextOfTheRepository = null;
+
+    /**
      * @var list<AccessTokenEntityInterface>
      */
     private array $persistedTokens = [];
@@ -87,8 +98,16 @@ class StepUpAuthenticationTest extends TestCase
         $this->accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
         $this->accessTokenRepository->method('getNewToken')->willReturnCallback(
             function (ClientEntityInterface $client, array $scopes, ?string $userIdentifier): AccessTokenEntity {
+                if ($this->repositoryWaits) {
+                    Fiber::suspend();
+                }
+
                 $token = $this->entityIsAware ? new AuthenticatedAccessTokenEntity() : new AccessTokenEntity();
                 $token->setClient($client);
+
+                if ($token instanceof AuthenticatedAccessTokenEntity) {
+                    $token->setAuthenticationContext($this->contextOfTheRepository);
+                }
 
                 if ($userIdentifier !== null && $userIdentifier !== '') {
                     $token->setUserIdentifier($userIdentifier);
@@ -677,6 +696,59 @@ class StepUpAuthenticationTest extends TestCase
                 self::assertNull($request->getAttribute('oauth_auth_time'));
             }
         }
+    }
+
+    public function testConcurrentRequests(): void
+    {
+        $server = $this->server();
+        $refresh = fn (array $members) => $this->requestToken($server, [
+            'grant_type' => 'refresh_token',
+            'refresh_token' => $this->refreshToken($members),
+        ])['access_token'];
+        $implicit = function (?AuthenticationContext $context) use ($server): string {
+            $request = $this->authorize($server, ['response_type' => 'token']);
+            $request->setUser(new UserEntity());
+            $request->setAuthorizationApproved(true);
+            $request->setAuthenticationContext($context);
+
+            return $this->complete($server, $request)['access_token'];
+        };
+        $context = ['acr' => 'mfa', 'auth_time' => 1000];
+
+        $cases = [
+            [static fn () => $refresh([]), static fn () => $refresh(['authentication_context' => $context])],
+            [static fn () => $implicit(null), static fn () => $implicit(AuthenticationContext::fromClaims($context))],
+        ];
+
+        foreach ($cases as [$withoutContext, $withContext]) {
+            $this->repositoryWaits = true;
+            $other = new Fiber($withoutContext);
+            $user = new Fiber($withContext);
+
+            // The first token is requested to see whether it can carry the context, the second one is issued
+            $other->start();
+            $user->start();
+            $user->resume();
+            $other->resume();
+            $user->resume();
+            $this->repositoryWaits = false;
+
+            self::assertNull($this->useToken($other->getReturn())->getAttribute('oauth_acr'));
+            self::assertNull($this->useToken($other->getReturn())->getAttribute('oauth_auth_time'));
+            self::assertSame('mfa', $this->useToken($user->getReturn())->getAttribute('oauth_acr'));
+            self::assertSame(1000, $this->useToken($user->getReturn())->getAttribute('oauth_auth_time'));
+        }
+    }
+
+    public function testContextOfAnotherRequestIsNoticed(): void
+    {
+        $server = $this->server();
+        $this->contextOfTheRepository = new AuthenticationContext('mfa');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('does not have the authentication context of this request');
+
+        $this->requestToken($server, ['grant_type' => 'refresh_token', 'refresh_token' => $this->refreshToken([])]);
     }
 
     public function testContextDoesNotLeakIntoTheNextToken(): void

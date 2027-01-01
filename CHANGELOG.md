@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `ResourceServer::requireAuthentication()` to require certain `acr` values or a maximum authentication age, and `OAuthServerException::insufficientUserAuthentication()` for the challenge
 - `BearerTokenValidator` adds the request attributes `oauth_acr` and `oauth_auth_time` if the token has these claims
 
+### Changed
+
+- `AuthorizationServer` runs every token request, and the completion of every authorization request, on a copy of the grant. So requests that one process handles at the same time cannot share the state of a grant
+
 ## [9.5.0] - 2026-11-20
 
 ### Added

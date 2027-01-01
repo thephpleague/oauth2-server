@@ -464,7 +464,7 @@ abstract class AbstractGrant implements GrantTypeInterface
      *
      * @param Closure(): AccessTokenEntityInterface $issue Calls {@see issueAccessToken()}
      *
-     * @throws LogicException When the access token entity cannot carry the context
+     * @throws LogicException When the access token entity cannot carry the context, or the token has another one
      */
     protected function issueWithAuthenticationContext(?AuthenticationContext $context, Closure $issue): AccessTokenEntityInterface
     {
@@ -476,11 +476,16 @@ abstract class AbstractGrant implements GrantTypeInterface
             $this->issuedAuthenticationContext = null;
         }
 
-        if (
-            $context !== null
-            && $this->requireAuthenticationContextSupport($accessToken)->getAuthenticationContext()?->toClaims() !== $context->toClaims()
-        ) {
-            throw new LogicException('An override of issueAccessToken() must keep the authentication context');
+        $issuedContext = $context !== null || $accessToken instanceof AuthenticationContextAwareInterface
+            ? $this->requireAuthenticationContextSupport($accessToken)->getAuthenticationContext()
+            : null;
+
+        // A context that was not expected is an error too, because it might belong to another user
+        if (($issuedContext?->toClaims() ?? []) !== ($context?->toClaims() ?? [])) {
+            throw new LogicException(
+                'The access token does not have the authentication context of this request. An override of'
+                . ' issueAccessToken() must keep the authentication context, and nothing else may set one'
+            );
         }
 
         return $accessToken;
