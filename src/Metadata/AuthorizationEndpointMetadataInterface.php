@@ -18,7 +18,8 @@ namespace League\OAuth2\Server\Metadata;
  *
  * Every method must report the current configuration of the grant. A grant that
  * does not implement this interface still has its identifier published in
- * "grant_types_supported".
+ * "grant_types_supported", but its response types, response modes and code
+ * challenge methods have to be set on the metadata by the application.
  */
 interface AuthorizationEndpointMetadataInterface
 {

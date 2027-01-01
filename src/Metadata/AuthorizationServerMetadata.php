@@ -18,6 +18,7 @@ use InvalidArgumentException;
 use JsonException;
 use JsonSerializable;
 use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\Grant\AbstractAuthorizeGrant;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
 use League\OAuth2\Server\Grant\PasswordGrant;
@@ -115,7 +116,9 @@ final class AuthorizationServerMetadata implements JsonSerializable
      *
      * - grant_types_supported, from the identifiers of the enabled grants;
      * - response_types_supported, response_modes_supported and code_challenge_methods_supported, from the
-     *   enabled grants that implement AuthorizationEndpointMetadataInterface;
+     *   enabled grants that implement AuthorizationEndpointMetadataInterface. Call the setters if a custom grant
+     *   uses the authorization endpoint without implementing it. If no other grant uses the endpoint,
+     *   response_types_supported is not set, and the document is refused until you do;
      * - token_endpoint_auth_methods_supported: client_secret_basic and client_secret_post, which the grants in
      *   this library accept, plus "none" if a grant is enabled that accepts public clients. Call
      *   setTokenEndpointAuthMethodsSupported() if your clients, or your custom grants, differ from that.
@@ -131,6 +134,7 @@ final class AuthorizationServerMetadata implements JsonSerializable
         $responseModes = [];
         $codeChallengeMethods = [];
         $acceptsPublicClients = false;
+        $responseTypesKnown = true;
 
         foreach ($server->getEnabledGrantTypes() as $grant) {
             $grantTypes[] = $grant->getIdentifier();
@@ -142,6 +146,8 @@ final class AuthorizationServerMetadata implements JsonSerializable
                     ...$codeChallengeMethods,
                     ...array_values($grant->getSupportedCodeChallengeMethods()),
                 ];
+            } elseif ($grant instanceof AbstractAuthorizeGrant) {
+                $responseTypesKnown = false;
             }
 
             $acceptsPublicClients = $acceptsPublicClients
@@ -153,8 +159,12 @@ final class AuthorizationServerMetadata implements JsonSerializable
 
         $metadata = (new self($issuer))
             ->setGrantTypesSupported($grantTypes)
-            ->setResponseTypesSupported($responseTypes)
             ->setCodeChallengeMethodsSupported($codeChallengeMethods);
+
+        // An empty list would state that the authorization endpoint is not used
+        if ($responseTypes !== [] || $responseTypesKnown) {
+            $metadata->setResponseTypesSupported($responseTypes);
+        }
 
         if ($responseModes !== []) {
             $metadata->setResponseModesSupported($responseModes);

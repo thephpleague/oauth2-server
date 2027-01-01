@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use Laminas\Diactoros\Response;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\CodeChallengeVerifiers\S256Verifier;
+use League\OAuth2\Server\Grant\AbstractAuthorizeGrant;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\ClientCredentialsGrant;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
@@ -193,6 +194,30 @@ class AuthorizationServerMetadataTest extends TestCase
         self::assertSame(['grant_type_identifier'], $document['grant_types_supported']);
         self::assertArrayNotHasKey('response_types_supported', $document);
         self::assertArrayNotHasKey('code_challenge_methods_supported', $document);
+    }
+
+    public function testFromAuthorizationServerWithUndescribedAuthorizeGrant(): void
+    {
+        $grant = $this->createMock(AbstractAuthorizeGrant::class);
+        $grant->method('getIdentifier')->willReturn('custom');
+
+        $metadata = AuthorizationServerMetadata::fromAuthorizationServer($this->createServer($grant), self::ISSUER)
+            ->setTokenEndpoint('https://as.example/token');
+
+        try {
+            $metadata->toArray();
+            self::fail('A LogicException should be thrown');
+        } catch (LogicException $e) {
+            self::assertSame('response_types_supported is required', $e->getMessage());
+        }
+
+        $document = $metadata
+            ->setResponseTypesSupported(['custom'])
+            ->setAuthorizationEndpoint('https://as.example/authorize')
+            ->toArray();
+
+        self::assertSame(['custom'], $document['response_types_supported']);
+        self::assertSame(['custom'], $document['grant_types_supported']);
     }
 
     public function testFromAuthorizationServerReadsTheLiveCodeChallengeVerifiers(): void
