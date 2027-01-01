@@ -16,7 +16,7 @@ use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Entities\UserEntityInterface;
 
-class AuthorizationRequest implements AuthorizationRequestInterface
+class AuthorizationRequest implements AuthorizationRequestInterface, DPoPAuthorizationRequestInterface
 {
     /**
      * The grant type identifier
@@ -64,6 +64,13 @@ class AuthorizationRequest implements AuthorizationRequestInterface
      * The code challenge method (if provided)
      */
     protected string $codeChallengeMethod;
+
+    /**
+     * The thumbprint of the DPoP key to bind the authorization code to (if provided)
+     *
+     * @var non-empty-string|null
+     */
+    protected ?string $dpopKeyThumbprint = null;
 
     public function getGrantTypeId(): string
     {
@@ -159,5 +166,21 @@ class AuthorizationRequest implements AuthorizationRequestInterface
     public function setCodeChallengeMethod(string $codeChallengeMethod): void
     {
         $this->codeChallengeMethod = $codeChallengeMethod;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getDPoPKeyThumbprint(): ?string
+    {
+        return $this->dpopKeyThumbprint;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function setDPoPKeyThumbprint(string $keyThumbprint): void
+    {
+        $this->dpopKeyThumbprint = $keyThumbprint;
     }
 }

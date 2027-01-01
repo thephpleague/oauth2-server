@@ -105,6 +105,11 @@ class ImplicitGrant extends AbstractAuthorizeGrant
 
         $client = $this->getClientEntityOrFail($clientId, $request);
 
+        // There is no token request, so the client cannot prove that it has a key
+        if ($this->isDPoPRequired($client)) {
+            throw OAuthServerException::unauthorizedClient('The implicit grant cannot issue DPoP-bound access tokens');
+        }
+
         $redirectUri = $this->getQueryStringParameter('redirect_uri', $request);
 
         if ($redirectUri !== null) {

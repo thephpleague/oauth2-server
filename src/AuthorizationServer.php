@@ -14,9 +14,12 @@ namespace League\OAuth2\Server;
 
 use DateInterval;
 use Defuse\Crypto\Key;
+use League\OAuth2\Server\DPoP\DPoPProof;
+use League\OAuth2\Server\DPoP\DPoPProofValidator;
 use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Grant\DPoPGrantTypeInterface;
 use League\OAuth2\Server\Grant\GrantTypeInterface;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
@@ -24,7 +27,9 @@ use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\AbstractResponseType;
 use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
+use League\OAuth2\Server\ResponseTypes\DPoPResponseTypeInterface;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
+use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
@@ -54,6 +59,10 @@ class AuthorizationServer implements EmitterAwareInterface
     private string $defaultScope = '';
 
     private bool $revokeRefreshTokens = true;
+
+    private ?DPoPProofValidator $dpopProofValidator = null;
+
+    private bool $dpopRequired = false;
 
     /**
      * New server instance
@@ -119,7 +128,7 @@ class AuthorizationServer implements EmitterAwareInterface
 
         foreach ($this->enabledGrantTypes as $grantType) {
             if ($grantType->canRespondToAuthorizationRequest($request)) {
-                return $grantType->validateAuthorizationRequest($request);
+                return $this->withDPoP($grantType)->validateAuthorizationRequest($request);
             }
         }
 
@@ -133,7 +142,7 @@ class AuthorizationServer implements EmitterAwareInterface
         AuthorizationRequestInterface $authRequest,
         ResponseInterface $response
     ): ResponseInterface {
-        return $this->enabledGrantTypes[$authRequest->getGrantTypeId()]
+        return $this->withDPoP($this->enabledGrantTypes[$authRequest->getGrantTypeId()])
             ->completeAuthorizationRequest($authRequest)
             ->generateHttpResponse($response);
     }
@@ -177,13 +186,21 @@ class AuthorizationServer implements EmitterAwareInterface
                 continue;
             }
 
+            $responseType = $this->getResponseType();
+            $dpopProof = $this->validateDPoPProof($request);
+
+            if ($dpopProof !== null) {
+                $grantType = $this->withDPoP($grantType, $dpopProof);
+                $this->setDPoPKeyThumbprint($responseType, $dpopProof);
+            }
+
             $tokenResponse = $grantType->respondToAccessTokenRequest(
                 $request,
-                $this->getResponseType(),
+                $responseType,
                 $this->grantTypeAccessTokenTTL[$grantType->getIdentifier()]
             );
 
-            return $tokenResponse->generateHttpResponse($response);
+            return $this->addDPoPNonce($tokenResponse->generateHttpResponse($response), $dpopProof);
         }
 
         throw OAuthServerException::unsupportedGrantType();
@@ -219,5 +236,87 @@ class AuthorizationServer implements EmitterAwareInterface
     public function revokeRefreshTokens(bool $revokeRefreshTokens): void
     {
         $this->revokeRefreshTokens = $revokeRefreshTokens;
+    }
+
+    /**
+     * Enable DPoP (RFC 9449). Clients that send a DPoP proof to the token endpoint then get access tokens that are
+     * bound to their key, which requires an access token entity that implements DPoPBoundTokenInterface. Refresh tokens
+     * of public clients are bound to the key too, and the `dpop_jkt` parameter of an authorization request binds the
+     * authorization code.
+     *
+     * @param bool $required Whether to reject token requests without a DPoP proof, and the implicit grant. To require
+     *                       it from some clients only, implement DPoPClientEntityInterface
+     */
+    public function enableDPoP(DPoPProofValidator $proofValidator, bool $required = false): void
+    {
+        $this->dpopProofValidator = $proofValidator;
+        $this->dpopRequired = $required;
+    }
+
+    /**
+     * Get the validator for the DPoP proofs of clients. Null if DPoP is not enabled.
+     */
+    public function getDPoPProofValidator(): ?DPoPProofValidator
+    {
+        return $this->dpopProofValidator;
+    }
+
+    /**
+     * @throws OAuthServerException
+     */
+    private function validateDPoPProof(ServerRequestInterface $request): ?DPoPProof
+    {
+        if ($this->dpopProofValidator === null) {
+            return null;
+        }
+
+        if (!$request->hasHeader('DPoP')) {
+            return $this->dpopRequired
+                ? throw OAuthServerException::invalidDPoPProof('A DPoP proof is required')
+                : null;
+        }
+
+        return $this->dpopProofValidator->validate($request);
+    }
+
+    private function withDPoP(GrantTypeInterface $grantType, ?DPoPProof $dpopProof = null): GrantTypeInterface
+    {
+        if ($this->dpopProofValidator === null) {
+            return $grantType;
+        }
+
+        if ($grantType instanceof DPoPGrantTypeInterface) {
+            return $grantType->withDPoP($this->dpopRequired, $dpopProof?->keyThumbprint);
+        }
+
+        // The client would get a token that is not bound to its key
+        return $dpopProof === null ? $grantType : throw new LogicException(
+            'The grant type must implement ' . DPoPGrantTypeInterface::class . ' to support DPoP'
+        );
+    }
+
+    private function setDPoPKeyThumbprint(ResponseTypeInterface $responseType, DPoPProof $dpopProof): void
+    {
+        if (!$responseType instanceof DPoPResponseTypeInterface) {
+            throw new LogicException(
+                'The response type must implement ' . DPoPResponseTypeInterface::class . ' to support DPoP'
+            );
+        }
+
+        $responseType->setDPoPKeyThumbprint($dpopProof->keyThumbprint);
+    }
+
+    /**
+     * Supply a new nonce with a successful response, which saves the client an extra request (RFC 9449, section 8.2).
+     */
+    private function addDPoPNonce(ResponseInterface $response, ?DPoPProof $dpopProof): ResponseInterface
+    {
+        if ($dpopProof === null) {
+            return $response;
+        }
+
+        $nonce = $this->dpopProofValidator?->getNonce();
+
+        return $nonce === null || $nonce === $dpopProof->nonce ? $response : $response->withHeader('DPoP-Nonce', $nonce);
     }
 }

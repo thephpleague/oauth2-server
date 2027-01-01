@@ -57,10 +57,11 @@ use function trim;
 /**
  * Abstract grant class.
  */
-abstract class AbstractGrant implements GrantTypeInterface
+abstract class AbstractGrant implements GrantTypeInterface, DPoPGrantTypeInterface
 {
     use EmitterAwarePolyfill;
     use CryptTrait;
+    use DPoPGrantTrait;
 
     protected const SCOPE_DELIMITER_STRING = ' ';
 
@@ -425,6 +426,7 @@ abstract class AbstractGrant implements GrantTypeInterface
         $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
         $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
+        $this->bindAccessToken($accessToken, $client);
 
         while ($maxGenerationAttempts-- > 0) {
             $accessToken->setIdentifier($this->generateUniqueIdentifier());

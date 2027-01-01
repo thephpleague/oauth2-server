@@ -28,6 +28,7 @@ use League\OAuth2\Server\RequestAccessTokenEvent;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestRefreshTokenEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
+use League\OAuth2\Server\RequestTypes\DPoPAuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\RedirectResponse;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use LogicException;
@@ -137,6 +138,8 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             $this->validateCodeChallenge($authCodePayload, $codeVerifier);
         }
 
+        $this->assertTokenCanBeIssued($client, $scopes, $authCodePayload->user_id);
+
         // Issue and persist new access token
         $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
@@ -203,6 +206,10 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
     ): void {
         if (!property_exists($authCodePayload, 'auth_code_id')) {
             throw OAuthServerException::invalidRequest('code', 'Authorization code malformed');
+        }
+
+        if ($this->isBoundToAnotherKey($authCodePayload->dpop_jkt ?? null)) {
+            throw OAuthServerException::invalidGrant('Authorization code is bound to another DPoP key');
         }
 
         if (time() > $authCodePayload->expire_time) {
@@ -300,6 +307,15 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
 
         $authorizationRequest->setScopes($scopes);
 
+        $this->applyDPoPKeyThumbprint(
+            $authorizationRequest,
+            $request,
+            $this->makeRedirectUri(
+                $redirectUri ?? $this->getClientRedirectUri($client),
+                $stateParameter !== null ? ['state' => $stateParameter] : []
+            )
+        );
+
         $codeChallenge = $this->getQueryStringParameter('code_challenge', $request);
 
         if ($codeChallenge !== null) {
@@ -374,6 +390,13 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
                 'code_challenge'        => $authorizationRequest->getCodeChallenge(),
                 'code_challenge_method' => $authorizationRequest->getCodeChallengeMethod(),
             ];
+
+            if (
+                $authorizationRequest instanceof DPoPAuthorizationRequestInterface
+                && $authorizationRequest->getDPoPKeyThumbprint() !== null
+            ) {
+                $payload['dpop_jkt'] = $authorizationRequest->getDPoPKeyThumbprint();
+            }
 
             $jsonPayload = json_encode($payload);
 
