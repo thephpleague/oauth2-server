@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 use function array_keys;
 use function array_merge;
 use function chr;
+use function intdiv;
 use function openssl_error_string;
 use function ord;
 use function sprintf;
@@ -89,6 +90,9 @@ class JsonWebKeyTest extends TestCase
         self::assertTrue($key->verify('payload', $signature));
         self::assertFalse($key->verify('other payload', $signature));
         self::assertFalse($key->verify('payload', $signature . "\0"));
+        // The conversion to ASN.1 removes zeros at the beginning of the second integer
+        $half = intdiv(strlen($signature), 2);
+        self::assertFalse($key->verify('payload', substr($signature, 0, $half) . "\0" . substr($signature, $half)));
         self::assertFalse($key->verify('payload', substr($signature, 1)));
         self::assertFalse($key->verify('payload', ''));
         self::assertFalse($key->verify('payload', substr($signature, 0, -1) . chr(ord($signature[-1]) ^ 1)));

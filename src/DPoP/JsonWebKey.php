@@ -43,7 +43,7 @@ use const OPENSSL_ALGO_SHA512;
 use const STR_PAD_LEFT;
 
 /**
- * The public key in the `jwk` header of a DPoP proof, for use with one signature algorithm.
+ * A public key as a JSON Web Key, for use with one signature algorithm.
  *
  * @see https://www.rfc-editor.org/rfc/rfc7517
  * @see https://www.rfc-editor.org/rfc/rfc7518#section-6
@@ -83,7 +83,7 @@ final class JsonWebKey
     ];
 
     /**
-     * RFC 7518, section 3.3 requires 2048 bits. The maximum limits the work an anonymous request can cause.
+     * RFC 7518, section 3.3 requires 2048 bits. The maximum limits the work a request can cause.
      */
     private const RSA_MIN_BYTES = 256;
     private const RSA_MAX_BYTES = 512;
