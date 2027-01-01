@@ -18,6 +18,7 @@ use InvalidArgumentException;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\DelegatedTokenInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -57,6 +58,7 @@ use function sprintf;
  * @phpstan-type Restrictions array{
  *     expiry: DateTimeImmutable|null,
  *     actor: Actor|null,
+ *     mayAct: array<array-key, mixed>|null,
  *     resources: list<non-empty-string>
  * }
  */
@@ -187,6 +189,8 @@ class TokenExchangeGrant extends AbstractGrant
         $restrictions = [
             'expiry' => $this->resolveExpiry($exchange, $approval),
             'actor' => $this->resolveActor($exchange, $approval),
+            // Otherwise a second exchange would get around the statement of the subject token
+            'mayAct' => $subjectToken->getMayAct(),
             'resources' => $this->resolveResourceRestriction($exchange, $approval),
         ];
         $this->restrictions = $restrictions;
@@ -518,7 +522,7 @@ class TokenExchangeGrant extends AbstractGrant
             return;
         }
 
-        ['expiry' => $expiry, 'actor' => $actor, 'resources' => $resources] = $this->restrictions;
+        ['expiry' => $expiry, 'actor' => $actor, 'mayAct' => $mayAct, 'resources' => $resources] = $this->restrictions;
 
         if ($expiry !== null && $expiry < $accessToken->getExpiryDateTime()) {
             $accessToken->setExpiryDateTime($expiry);
@@ -532,6 +536,17 @@ class TokenExchangeGrant extends AbstractGrant
             }
 
             $accessToken->setActor($actor);
+        }
+
+        if ($mayAct !== null) {
+            if (!$accessToken instanceof MayActTokenInterface) {
+                throw $this->misconfigured(
+                    'The access token entity must implement ' . MayActTokenInterface::class
+                    . ' to keep the `may_act` claim of the subject token'
+                );
+            }
+
+            $accessToken->setMayAct($mayAct);
         }
 
         if ($resources !== []) {
@@ -560,19 +575,21 @@ class TokenExchangeGrant extends AbstractGrant
      */
     private function assertRestrictionsApplied(AccessTokenEntityInterface $accessToken, array $restrictions): void
     {
-        ['expiry' => $expiry, 'actor' => $actor, 'resources' => $resources] = $restrictions;
+        ['expiry' => $expiry, 'actor' => $actor, 'mayAct' => $mayAct, 'resources' => $resources] = $restrictions;
 
         $issuedActor = $accessToken instanceof DelegatedTokenInterface ? $accessToken->getActor() : null;
+        $issuedMayAct = $accessToken instanceof MayActTokenInterface ? $accessToken->getMayAct() : null;
         $issuedResources = $accessToken instanceof ResourceRestrictedTokenInterface ? $accessToken->getResources() : [];
 
         if (
             ($expiry !== null && $accessToken->getExpiryDateTime()->getTimestamp() > $expiry->getTimestamp())
             || $issuedActor?->toClaim() !== $actor?->toClaim()
+            || $issuedMayAct !== $mayAct
             || ($issuedResources === [] && $resources !== [])
             || array_diff($issuedResources, $resources) !== []
         ) {
             throw $this->misconfigured(
-                'The access token does not have the expiry date, actor and resources of this exchange. An'
+                'The access token does not have the expiry date, actor, `may_act` and resources of this exchange. An'
                 . ' override of issueAccessToken() must call prepareAccessToken(), and nothing else may set them'
             );
         }

@@ -17,6 +17,7 @@ use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\TokenExchangeGrant;
@@ -682,6 +683,37 @@ class TokenExchangeGrantTest extends TestCase
         }
     }
 
+    public function testMayActIsKept(): void
+    {
+        $mayAct = ['sub' => 'gateway', 'client_id' => 'gateway'];
+        $subjectToken = JwtFactory::create(['may_act' => $mayAct]);
+
+        foreach ([TokenExchangeApproval::impersonation(), TokenExchangeApproval::delegation()] as $approval) {
+            $response = $this->exchange($this->createGrant(static fn () => $approval), ['subject_token' => $subjectToken]);
+            self::assertSame($mayAct, self::getClaims($response)['may_act']);
+
+            // So another party cannot use the new token to get around it
+            $this->persisted = [];
+            $this->assertRefused('invalid_request', $this->createGrant(static fn () => $approval), [
+                'client_id' => 'frontend',
+                'subject_token' => $response['access_token'],
+            ]);
+        }
+
+        self::assertArrayNotHasKey('may_act', self::getClaims($this->exchange($this->createGrant())));
+    }
+
+    public function testEntityThatCannotCarryMayAct(): void
+    {
+        $this->entityClass = AccessTokenEntity::class;
+
+        $exception = $this->assertRefused('server_error', $this->createGrant(), [
+            'subject_token' => JwtFactory::create(['may_act' => ['client_id' => 'gateway']]),
+        ]);
+
+        self::assertStringContainsString(MayActTokenInterface::class, (string) $exception->getPrevious()?->getMessage());
+    }
+
     // Subject
 
     public function testClientExchangesItsOwnToken(): void
@@ -932,6 +964,7 @@ class TokenExchangeGrantTest extends TestCase
     {
         $changes = [
             static fn (ExchangedAccessTokenEntity $token) => $token->setActor(new Actor(['sub' => 'other'])),
+            static fn (ExchangedAccessTokenEntity $token) => $token->setMayAct(['sub' => 'other']),
             static fn (ExchangedAccessTokenEntity $token) => $token->setResources([self::API]),
         ];
 
@@ -1047,8 +1080,12 @@ class TokenExchangeGrantTest extends TestCase
             self::assertInstanceOf(LogicException::class, $exception->getPrevious());
         }
 
-        // There is nothing to restrict
         $approval = TokenExchangeApproval::impersonation();
+        $this->assertRefused('server_error', $grant, [
+            'subject_token' => JwtFactory::create(['may_act' => ['client_id' => 'gateway']]),
+        ]);
+
+        // There was nothing to restrict
         self::assertArrayHasKey('access_token', $this->exchange($grant));
     }
 }
