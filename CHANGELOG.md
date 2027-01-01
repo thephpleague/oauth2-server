@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Optional `SelfCheckingAccessTokenInterface` for access tokens, which lets the grants find out that a token cannot be issued before they revoke the old ones (PR #XXXX)
 - `OAuthServerException::invalidToken()`, which responds with the `invalid_token` error of RFC 6750 and a `WWW-Authenticate` header (PR #XXXX)
 
+### Changed
+
+- `BearerTokenValidator` rejects access tokens of the type `at+jwt` (RFC 9068), because it cannot check their audience (PR #XXXX)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added

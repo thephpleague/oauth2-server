@@ -45,8 +45,7 @@ use function sprintf;
  * allowed, is noticed before old tokens are revoked and new ones stored.
  *
  * Resource servers must validate these tokens with JwtProfileTokenValidator.
- * BearerTokenValidator does not know this format: it accepts the signature, but
- * reports the audience as the client ID and does not see the scopes.
+ * BearerTokenValidator rejects them, because it does not check the audience.
  */
 trait JwtProfileAccessTokenTrait
 {

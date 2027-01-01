@@ -32,7 +32,10 @@ use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 
 use function date_default_timezone_get;
+use function in_array;
+use function is_string;
 use function preg_replace;
+use function strtolower;
 use function trim;
 
 class BearerTokenValidator implements AuthorizationValidatorInterface
@@ -122,6 +125,14 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
 
         if (!$token instanceof UnencryptedToken) {
             throw OAuthServerException::accessDenied('Access token is not an instance of UnencryptedToken');
+        }
+
+        // RFC 9068: the audience of such a token is a resource server, which has to compare it with its own identifier.
+        // Here it would be reported as the client.
+        $type = $token->headers()->get('typ');
+
+        if (is_string($type) && in_array(strtolower($type), ['at+jwt', 'application/at+jwt'], true)) {
+            throw OAuthServerException::accessDenied('Access token must be validated with JwtProfileTokenValidator');
         }
 
         $claims = $token->claims();
