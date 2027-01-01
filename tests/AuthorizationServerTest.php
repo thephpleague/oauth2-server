@@ -72,6 +72,25 @@ class AuthorizationServerTest extends TestCase
         self::assertSame(GrantType::class, $authRequest->getGrantTypeId());
     }
 
+    public function testGetEnabledGrantTypes(): void
+    {
+        $server = new AuthorizationServer(
+            $this->getMockBuilder(ClientRepositoryInterface::class)->getMock(),
+            $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock(),
+            $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock(),
+            'file://' . __DIR__ . '/Stubs/private.key',
+            base64_encode(random_bytes(36)),
+            new StubResponseType()
+        );
+
+        self::assertSame([], $server->getEnabledGrantTypes());
+
+        $grant = new ClientCredentialsGrant();
+        $server->enableGrantType($grant);
+
+        self::assertSame(['client_credentials' => $grant], $server->getEnabledGrantTypes());
+    }
+
     public function testRespondToRequestInvalidGrantType(): void
     {
         $server = new AuthorizationServer(

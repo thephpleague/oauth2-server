@@ -22,6 +22,7 @@ use League\OAuth2\Server\CodeChallengeVerifiers\S256Verifier;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\UserEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Metadata\AuthorizationEndpointMetadataInterface;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenEvent;
@@ -37,6 +38,7 @@ use stdClass;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
+use function array_values;
 use function count;
 use function hash_algos;
 use function implode;
@@ -49,7 +51,7 @@ use function property_exists;
 use function sprintf;
 use function time;
 
-class AuthCodeGrant extends AbstractAuthorizeGrant
+class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpointMetadataInterface
 {
     private bool $requireCodeChallengeForPublicClients = true;
 
@@ -236,6 +238,33 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
     public function getIdentifier(): string
     {
         return 'authorization_code';
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getSupportedResponseTypes(): array
+    {
+        return ['code'];
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getSupportedResponseModes(): array
+    {
+        return ['query'];
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getSupportedCodeChallengeMethods(): array
+    {
+        return array_values(array_map(
+            static fn (CodeChallengeVerifierInterface $verifier): string => $verifier->getMethod(),
+            $this->codeChallengeVerifiers
+        ));
     }
 
     /**

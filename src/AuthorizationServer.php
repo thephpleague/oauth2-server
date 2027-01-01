@@ -107,6 +107,16 @@ class AuthorizationServer implements EmitterAwareInterface
     }
 
     /**
+     * Get the enabled grant types, indexed by their identifier
+     *
+     * @return GrantTypeInterface[]
+     */
+    public function getEnabledGrantTypes(): array
+    {
+        return $this->enabledGrantTypes;
+    }
+
+    /**
      * Validate an authorization request
      *
      * @throws OAuthServerException

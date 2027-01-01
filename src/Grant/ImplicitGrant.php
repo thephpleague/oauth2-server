@@ -15,6 +15,7 @@ namespace League\OAuth2\Server\Grant;
 use DateInterval;
 use League\OAuth2\Server\Entities\UserEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Metadata\AuthorizationEndpointMetadataInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
@@ -28,7 +29,7 @@ use function is_array;
 use function is_null;
 use function time;
 
-class ImplicitGrant extends AbstractAuthorizeGrant
+class ImplicitGrant extends AbstractAuthorizeGrant implements AuthorizationEndpointMetadataInterface
 {
     public function __construct(private DateInterval $accessTokenTTL, private string $queryDelimiter = '#')
     {
@@ -64,6 +65,30 @@ class ImplicitGrant extends AbstractAuthorizeGrant
     public function getIdentifier(): string
     {
         return 'implicit';
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getSupportedResponseTypes(): array
+    {
+        return ['token'];
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getSupportedResponseModes(): array
+    {
+        return [$this->queryDelimiter === '?' ? 'query' : 'fragment'];
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getSupportedCodeChallengeMethods(): array
+    {
+        return [];
     }
 
     /**
