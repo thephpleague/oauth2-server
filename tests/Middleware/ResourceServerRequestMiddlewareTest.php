@@ -17,6 +17,7 @@ use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\ResourceServer;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\ClientEntity;
+use LeagueTests\Stubs\ScopeEntity;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -53,7 +54,9 @@ class ResourceServerRequestMiddlewareTest extends TestCase
         self::assertSame($handlerResponse, $response);
         self::assertInstanceOf(ServerRequestInterface::class, $handledRequest);
         self::assertSame('test', $handledRequest->getAttribute('oauth_access_token_id'));
+        self::assertSame('clientName', $handledRequest->getAttribute('oauth_client_id'));
         self::assertSame('123', $handledRequest->getAttribute('oauth_user_id'));
+        self::assertSame(['photos:read'], $handledRequest->getAttribute('oauth_scopes'));
         self::assertSame('photos', $handledRequest->getAttribute('route'));
     }
 
@@ -200,11 +203,15 @@ class ResourceServerRequestMiddlewareTest extends TestCase
         $client = new ClientEntity();
         $client->setIdentifier('clientName');
 
+        $scope = new ScopeEntity();
+        $scope->setIdentifier('photos:read');
+
         $accessToken = new AccessTokenEntity();
         $accessToken->setIdentifier('test');
         $accessToken->setUserIdentifier('123');
         $accessToken->setExpiryDateTime(new DateTimeImmutable($expiry));
         $accessToken->setClient($client);
+        $accessToken->addScope($scope);
         $accessToken->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
 
         return $accessToken->toString();
