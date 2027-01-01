@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- Exceptions of repositories and of listeners for a reused authorization code are no longer reported as a problem with the authorization code (PR #1533)
 - An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check (PR #XXXX)
 
 ## [9.5.0] - 2026-11-20

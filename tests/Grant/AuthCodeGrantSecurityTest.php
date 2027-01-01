@@ -6,6 +6,7 @@ namespace LeagueTests\Grant;
 
 use Closure;
 use DateInterval;
+use InvalidArgumentException;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\CryptKey;
@@ -29,9 +30,11 @@ use LeagueTests\Stubs\InMemoryRefreshTokenRepository;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\StubResponseType;
 use LeagueTests\Stubs\UserEntity;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Throwable;
 
 use function array_diff_key;
 use function array_flip;
@@ -383,6 +386,39 @@ class AuthCodeGrantSecurityTest extends TestCase
         self::assertSame('code-id', $event->getAuthCodeId());
         self::assertSame('foo', $event->getClientId());
         self::assertSame('123', $event->getUserId());
+    }
+
+    /**
+     * The application has to learn that the tokens could not be revoked, whatever its listener throws.
+     *
+     * @param class-string<LogicException> $exceptionClass
+     */
+    #[DataProvider('listenerExceptionProvider')]
+    public function testExceptionOfReuseListenerIsNotReportedAsClientError(string $exceptionClass): void
+    {
+        $repository = new InMemoryAuthCodeRepository();
+        $repository->revoked[] = 'code-id';
+        $grant = $this->createGrant($repository);
+        $exception = new $exceptionClass('Could not revoke the tokens');
+        $grant->getListenerRegistry()->subscribeTo(
+            RequestEvent::AUTH_CODE_REUSED,
+            static fn () => throw $exception
+        );
+
+        try {
+            $this->redeem($grant, $this->createTokenRequest(self::pkcePayload()));
+        } catch (Throwable $caught) {
+        }
+
+        self::assertSame($exception, $caught ?? null);
+    }
+
+    /**
+     * @return array<array{class-string<LogicException>}>
+     */
+    public static function listenerExceptionProvider(): array
+    {
+        return [[LogicException::class], [InvalidArgumentException::class]];
     }
 
     public function testReplayWithoutPkceOrRedirectUriIsReported(): void
