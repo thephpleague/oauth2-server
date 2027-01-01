@@ -131,10 +131,14 @@ final class PushedAuthorizationRequestHandler
             throw OAuthServerException::invalidRequest('request', 'Request objects are not supported');
         }
 
-        // Whatever the client authenticated with, the request has to be its own
+        // Whatever the client authenticated with, the request has to be its own. Only valid UTF-8 can be stored as JSON.
         $clientId = $parameters['client_id'] ?? null;
 
-        if (!is_string($clientId) || trim($clientId) !== $client->getIdentifier()) {
+        if (
+            !is_string($clientId)
+            || trim($clientId) !== $client->getIdentifier()
+            || preg_match('//u', $clientId) !== 1
+        ) {
             throw OAuthServerException::invalidRequest('client_id');
         }
 

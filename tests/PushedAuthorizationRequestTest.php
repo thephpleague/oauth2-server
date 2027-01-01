@@ -511,6 +511,23 @@ class PushedAuthorizationRequestTest extends TestCase
         $this->catchError(fn () => $this->push($this->createServer(), $request), 'invalid_request');
     }
 
+    public function testClientIdMustBeUtf8(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier("\xff");
+        $client->setRedirectUri(self::REDIRECT_URI);
+        $client->setConfidential();
+        $this->clients["\xff"] = $client;
+
+        $this->catchError(
+            fn () => $this->push(
+                $this->createServer(),
+                $this->createPushRequest(array_merge(self::CONFIDENTIAL, ['client_id' => "\xff"]))
+            ),
+            'invalid_request'
+        );
+    }
+
     public function testClientCannotPushForAnotherClient(): void
     {
         // Authenticates the client without looking at the client_id, as with a client assertion or certificate
