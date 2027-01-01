@@ -43,6 +43,7 @@ use function json_decode;
 use function preg_match;
 use function rtrim;
 use function str_starts_with;
+use function stripos;
 use function strlen;
 use function strtolower;
 
@@ -62,13 +63,13 @@ final class DPoPProofValidator
 
     private const MAX_JSON_DEPTH = 16;
 
-    private ?string $publicBaseUri = null;
     /**
      * How many seconds longer than a proof is accepted its identifier is kept. A proof can expire between check() and
      * claim(), and the clock of the storage may be ahead of this one. Without a margin it could be used again then.
      */
     private const STORAGE_MARGIN = 60;
 
+    private ?string $publicBaseUri = null;
 
     /**
      * @var list<string>
@@ -394,13 +395,13 @@ final class DPoPProofValidator
     /**
      * RFC 9449 recommends the syntax-based and scheme-based normalization of RFC 3986, sections 6.2.2 and 6.2.3.
      *
-     * @return string|null The normalized URI without query and fragment, or null if it is not a valid http(s) URI
+     * @return string|null A value to compare the URI without query and fragment with others, or null if it is not a valid
+     *                     http(s) URI
      */
     private static function normalizeUri(string $uri): ?string
     {
-        // The URI library encodes invalid characters instead of rejecting them. It needs the intl extension for hosts
-        // with other characters, which a URI does not have.
-        $pattern = '~\A(https?://(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])(?::[0-9]{0,5})?'
+        // The URI library encodes invalid characters instead of rejecting them
+        $pattern = '~\A(https?://)([a-z0-9._-]+|\[[0-9a-f:.]+\])((?::[0-9]{0,5})?'
             . '(?:/(?:[a-z0-9\-._\~!$&\'()*+,;=:@/]|%[0-9a-f]{2})*+)?)'
             . '(?:\?(?:[a-z0-9\-._\~!$&\'()*+,;=:@/?]|%[0-9a-f]{2})*+)?'
             . '(?:#(?:[a-z0-9\-._\~!$&\'()*+,;=:@/?]|%[0-9a-f]{2})*+)?\z~i';
@@ -409,8 +410,18 @@ final class DPoPProofValidator
             return null;
         }
 
+        [, $scheme, $host, $rest] = $matches;
+        $prefix = '';
+
+        // For an internationalized host name in its ASCII form the library needs the intl extension. All there is to
+        // normalize is the case, so it does not get to see the name
+        if (stripos($host, 'xn--') !== false) {
+            $prefix = strtolower($host) . ' ';
+            $host = 'host';
+        }
+
         try {
-            return Uri::new($matches[1])->normalize()->toString();
+            return $prefix . Uri::new($scheme . $host . $rest)->normalize()->toString();
         } catch (UriException) {
             return null;
         }
