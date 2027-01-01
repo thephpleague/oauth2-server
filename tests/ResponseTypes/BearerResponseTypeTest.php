@@ -10,6 +10,7 @@ use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\CryptKey;
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
@@ -80,13 +81,30 @@ class BearerResponseTypeTest extends TestCase
         self::assertArrayNotHasKey('scope', $this->generateResponseForScopes([]));
     }
 
+    public function testGenerateHttpResponseScopeOfExtraParamsTakesPrecedence(): void
+    {
+        $responseType = new class () extends BearerTokenResponse {
+            /**
+             * {@inheritdoc}
+             */
+            protected function getExtraParams(AccessTokenEntityInterface $accessToken): array
+            {
+                return ['scope' => 'custom'];
+            }
+        };
+
+        self::assertSame('custom', $this->generateResponseForScopes(['basic'], $responseType)['scope']);
+    }
+
     /**
      * @param list<non-empty-string> $scopes
      *
      * @return array<string, mixed>
      */
-    private function generateResponseForScopes(array $scopes): array
-    {
+    private function generateResponseForScopes(
+        array $scopes,
+        BearerTokenResponse $responseType = new BearerTokenResponse()
+    ): array {
         $client = new ClientEntity();
         $client->setIdentifier('clientName');
 
@@ -102,7 +120,6 @@ class BearerResponseTypeTest extends TestCase
             $accessToken->addScope($scope);
         }
 
-        $responseType = new BearerTokenResponse();
         $responseType->setAccessToken($accessToken);
 
         return json_decode((string) $responseType->generateHttpResponse(new Response())->getBody(), true);

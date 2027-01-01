@@ -79,7 +79,8 @@ class BearerTokenResponse extends AbstractResponseType
     /**
      * RFC 6749 section 5.1 requires the scope to be returned when it differs
      * from the scope the client requested, and allows it otherwise. It is
-     * always returned, so that a client can rely on it.
+     * returned whenever the token has scopes, so a client need not compare
+     * them. The grammar of the parameter does not allow an empty value.
      *
      * @return array{scope?: string}
      */
