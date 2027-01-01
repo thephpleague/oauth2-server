@@ -16,7 +16,7 @@ use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Entities\UserEntityInterface;
 
-class AuthorizationRequest implements AuthorizationRequestInterface
+class AuthorizationRequest implements AuthorizationRequestInterface, PushedAuthorizationRequestAwareInterface
 {
     /**
      * The grant type identifier
@@ -64,6 +64,11 @@ class AuthorizationRequest implements AuthorizationRequestInterface
      * The code challenge method (if provided)
      */
     protected string $codeChallengeMethod;
+
+    /**
+     * The request URI of a pushed authorization request
+     */
+    protected ?string $pushedRequestUri = null;
 
     public function getGrantTypeId(): string
     {
@@ -159,5 +164,15 @@ class AuthorizationRequest implements AuthorizationRequestInterface
     public function setCodeChallengeMethod(string $codeChallengeMethod): void
     {
         $this->codeChallengeMethod = $codeChallengeMethod;
+    }
+
+    public function getPushedRequestUri(): ?string
+    {
+        return $this->pushedRequestUri;
+    }
+
+    public function setPushedRequestUri(?string $requestUri): void
+    {
+        $this->pushedRequestUri = $requestUri;
     }
 }

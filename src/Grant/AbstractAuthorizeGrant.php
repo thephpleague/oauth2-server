@@ -17,11 +17,20 @@ namespace League\OAuth2\Server\Grant;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
+use Psr\Http\Message\ServerRequestInterface;
 
 use function http_build_query;
 
-abstract class AbstractAuthorizeGrant extends AbstractGrant
+abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAuthorizationRequestGrantInterface
 {
+    /**
+     * {@inheritdoc}
+     */
+    public function authenticatePushedAuthorizationRequestClient(ServerRequestInterface $request): ClientEntityInterface
+    {
+        return $this->validateClient($request);
+    }
+
     /**
      * @param array<array-key,mixed> $params
      */
