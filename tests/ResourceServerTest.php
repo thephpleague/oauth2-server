@@ -106,6 +106,7 @@ class ResourceServerTest extends TestCase
                 [$this->requestWithExpiredToken(), 'Access token could not be verified'],
                 [$this->bearerRequest(), 'The JWT string must have two dots'],
                 [$this->bearerRequest('bearer'), 'The JWT string must have two dots'],
+                [$this->bearerRequest(' Bearer'), 'The JWT string must have two dots'],
             ] as [$request, $hint]
         ) {
             $exception = $this->reject($server, $request);
@@ -169,6 +170,19 @@ class ResourceServerTest extends TestCase
             'Bearer realm="api", error="insufficient_scope", '
             . 'error_description="The request requires higher privileges than provided by the access token.", '
             . 'scope="write", resource_metadata="https://api.example.com/metadata"',
+            $exception->getHttpHeaders()['WWW-Authenticate']
+        );
+    }
+
+    public function testInvalidRequestIsChallenged(): void
+    {
+        $server = $this->createServer(OAuthServerException::invalidRequest('access_token'));
+        $server->setBearerChallenge(new BearerChallenge('api'));
+        $exception = $this->reject($server, $this->bearerRequest());
+
+        self::assertSame(400, $exception->getHttpStatusCode());
+        self::assertStringStartsWith(
+            'Bearer realm="api", error="invalid_request", ',
             $exception->getHttpHeaders()['WWW-Authenticate']
         );
     }
@@ -313,10 +327,16 @@ class ResourceServerTest extends TestCase
         $server = $this->createServer();
         $server->setBearerChallenge($this->challenge());
 
-        $exception = $server->insufficientScope(['files:read', 'files:write'], 'File write permission required');
+        $previous = new LogicException();
+        $exception = $server->insufficientScope(
+            ['files:read', 'files:write'],
+            'File write permission required',
+            $previous
+        );
         $response = $exception->generateHttpResponse(new Response());
 
         self::assertSame(18, $exception->getCode());
+        self::assertSame($previous, $exception->getPrevious());
         self::assertSame(403, $response->getStatusCode());
         self::assertSame(
             ['error' => 'insufficient_scope', 'error_description' => 'File write permission required'],
