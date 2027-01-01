@@ -1,5 +1,13 @@
 <?php
 
+/**
+ * @author      Hafez Divandari <hafezdivandari@gmail.com>
+ * @copyright   Copyright (c) Alex Bilbie
+ * @license     http://mit-license.org/
+ *
+ * @link        https://github.com/thephpleague/oauth2-server
+ */
+
 declare(strict_types=1);
 
 namespace League\OAuth2\Server\ResponseTypes;

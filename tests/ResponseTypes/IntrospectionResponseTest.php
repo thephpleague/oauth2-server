@@ -7,6 +7,7 @@ namespace LeagueTests\ResponseTypes;
 use DateTimeImmutable;
 use Laminas\Diactoros\Response;
 use League\OAuth2\Server\ResponseTypes\IntrospectionResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use function json_decode;
@@ -79,6 +80,57 @@ class IntrospectionResponseTest extends TestCase
             'sub' => 'user1',
             'jti' => 'token1',
         ], json_decode($response->getBody()->getContents(), true));
+    }
+
+    /**
+     * @param array<non-empty-string, mixed> $tokenData
+     * @param array<string, mixed>           $expected
+     */
+    #[DataProvider('tokenDataProvider')]
+    public function testMembersHaveTheTypesOfTheSpecification(string $tokenType, array $tokenData, array $expected): void
+    {
+        self::assertNotSame('', $tokenType);
+
+        $responseType = new IntrospectionResponse();
+        $responseType->setActive(true);
+        $responseType->setTokenType($tokenType);
+        $responseType->setTokenData($tokenData);
+
+        $response = $responseType->generateHttpResponse(new Response());
+
+        self::assertSame(['active' => true] + $expected, json_decode((string) $response->getBody(), true));
+    }
+
+    /**
+     * @return array<string, array{string, array<non-empty-string, mixed>, array<string, mixed>}>
+     */
+    public static function tokenDataProvider(): array
+    {
+        return [
+            'audience string' => [
+                'access_token',
+                ['aud' => 'client1'],
+                ['client_id' => 'client1', 'token_type' => 'Bearer', 'aud' => 'client1'],
+            ],
+            'audience with gaps stays a list' => [
+                'access_token',
+                ['client_id' => 'client1', 'aud' => [1 => 'api1', 3 => 'api2']],
+                ['client_id' => 'client1', 'token_type' => 'Bearer', 'aud' => ['api1', 'api2']],
+            ],
+            'dates with a fraction' => [
+                'access_token',
+                ['exp' => new DateTimeImmutable('@1234.56'), 'iat' => 1200.5, 'nbf' => '1201'],
+                ['token_type' => 'Bearer', 'exp' => 1234, 'iat' => 1200, 'nbf' => 1201],
+            ],
+            'integer subject' => ['access_token', ['sub' => 123], ['token_type' => 'Bearer', 'sub' => '123']],
+            'integer user of a refresh token' => ['refresh_token', ['user_id' => 123], ['sub' => '123']],
+            'no scopes' => ['access_token', ['scopes' => []], ['token_type' => 'Bearer']],
+            'scope string' => [
+                'access_token',
+                ['scope' => 'scope1 scope2'],
+                ['scope' => 'scope1 scope2', 'token_type' => 'Bearer'],
+            ],
+        ];
     }
 
     public function testGenerateHttpResponseForInactiveToken(): void

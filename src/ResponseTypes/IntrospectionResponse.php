@@ -1,5 +1,13 @@
 <?php
 
+/**
+ * @author      Hafez Divandari <hafezdivandari@gmail.com>
+ * @copyright   Copyright (c) Alex Bilbie
+ * @license     http://mit-license.org/
+ *
+ * @link        https://github.com/thephpleague/oauth2-server
+ */
+
 declare(strict_types=1);
 
 namespace League\OAuth2\Server\ResponseTypes;
@@ -7,6 +15,19 @@ namespace League\OAuth2\Server\ResponseTypes;
 use DateTimeInterface;
 use Psr\Http\Message\ResponseInterface;
 
+use function array_filter;
+use function array_merge;
+use function array_values;
+use function implode;
+use function in_array;
+use function is_array;
+use function json_encode;
+
+use const JSON_THROW_ON_ERROR;
+
+/**
+ * Token introspection response (RFC 7662, section 2.2).
+ */
 class IntrospectionResponse implements IntrospectionResponseTypeInterface
 {
     private bool $active = false;
@@ -90,19 +111,25 @@ class IntrospectionResponse implements IntrospectionResponseTypeInterface
      */
     private function parseAccessTokenParams(array $tokenData): array
     {
-        return array_filter([
+        $audience = $tokenData['aud'] ?? null;
+
+        if (is_array($audience)) {
+            $audience = array_values($audience);
+        }
+
+        return $this->filterParams([
             'scope' => $tokenData['scope'] ?? implode(' ', $tokenData['scopes'] ?? []),
-            'client_id' => $tokenData['client_id'] ?? $tokenData['aud'][0] ?? null,
+            'client_id' => $tokenData['client_id'] ?? (is_array($audience) ? $audience[0] ?? null : $audience),
             'username' => $tokenData['username'] ?? null,
             'token_type' => 'Bearer',
-            'exp' => isset($tokenData['exp']) ? $this->getTimestamp($tokenData['exp']) : null,
-            'iat' => isset($tokenData['iat']) ? $this->getTimestamp($tokenData['iat']) : null,
-            'nbf' => isset($tokenData['nbf']) ? $this->getTimestamp($tokenData['nbf']) : null,
-            'sub' => $tokenData['sub'] ?? null,
-            'aud' => $tokenData['aud'] ?? null,
+            'exp' => $this->getTimestamp($tokenData['exp'] ?? null),
+            'iat' => $this->getTimestamp($tokenData['iat'] ?? null),
+            'nbf' => $this->getTimestamp($tokenData['nbf'] ?? null),
+            'sub' => $this->getSubject($tokenData['sub'] ?? null),
+            'aud' => $audience,
             'iss' => $tokenData['iss'] ?? null,
             'jti' => $tokenData['jti'] ?? null,
-        ], fn ($value) => !is_null($value));
+        ]);
     }
 
     /**
@@ -112,24 +139,51 @@ class IntrospectionResponse implements IntrospectionResponseTypeInterface
      */
     private function parseRefreshTokenParams(array $tokenData): array
     {
-        return array_filter([
+        return $this->filterParams([
             'scope' => implode(' ', $tokenData['scopes'] ?? []),
             'client_id' => $tokenData['client_id'] ?? null,
-            'exp' => isset($tokenData['expire_time']) ? $this->getTimestamp($tokenData['expire_time']) : null,
-            'sub' => $tokenData['user_id'] ?? null,
+            'exp' => $this->getTimestamp($tokenData['expire_time'] ?? null),
+            'sub' => $this->getSubject($tokenData['user_id'] ?? null),
             'jti' => $tokenData['refresh_token_id'] ?? null,
-        ], fn ($value) => !is_null($value));
+        ]);
     }
 
-    private function getTimestamp(int|float|string|DateTimeInterface $value): int
+    /**
+     * Leave out the members that are unknown. They are all optional, and an empty string or list is not a
+     * valid value for any of them.
+     *
+     * @param array<non-empty-string, mixed> $params
+     *
+     * @return array<non-empty-string, mixed>
+     */
+    private function filterParams(array $params): array
+    {
+        return array_filter($params, static fn (mixed $value): bool => !in_array($value, [null, '', []], true));
+    }
+
+    /**
+     * The subject is a string (RFC 7519, section 4.1.2), but applications may use integer user identifiers.
+     */
+    private function getSubject(int|string|null $value): ?string
+    {
+        return $value === null ? null : (string) $value;
+    }
+
+    /**
+     * Dates are integer timestamps (RFC 7662, section 2.2).
+     */
+    private function getTimestamp(int|float|string|DateTimeInterface|null $value): ?int
     {
         return match (true) {
+            $value === null => null,
             $value instanceof DateTimeInterface => $value->getTimestamp(),
-            default => intval($value),
+            default => (int) $value,
         };
     }
 
     /**
+     * Add custom members to the response for an active token. They take precedence over the standard ones.
+     *
      * @param non-empty-string               $tokenType
      * @param array<non-empty-string, mixed> $tokenData
      *
