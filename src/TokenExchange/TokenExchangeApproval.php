@@ -167,6 +167,10 @@ final class TokenExchangeApproval
 
     /**
      * Let the new token be valid for longer than the subject token.
+     *
+     * The new token can be exchanged again before it expires. If the policy approves that in the same way, a client can
+     * keep its access forever, without the user. So only use this for tokens that the policy does not accept as subject
+     * tokens, or limit the time since the user's approval there.
      */
     public function withLifetimeBeyondSubjectToken(): self
     {

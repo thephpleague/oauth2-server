@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Optional `ResourceRestrictedTokenInterface` and `ResourceRestrictedTokenTrait` for access token entities, which add the `resource` claim to access tokens
 - `OAuthServerException::invalidTarget()`, which responds with the `invalid_target` error
 - Optional `IssuedTokenTypeAwareInterface` for response types, which the `TokenExchangeGrant` needs for the `issued_token_type` parameter. `BearerTokenResponse` implements it
+- `AbstractGrant::prepareAccessToken()`, a protected method that is called before an access token is persisted
 
 ### Changed
 

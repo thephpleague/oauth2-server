@@ -55,6 +55,10 @@ use function sprintf;
  * access token, and no refresh token is issued: refreshing would lose the actor
  * and outlive the subject token.
  *
+ * Revoking the subject token does not revoke the tokens that were issued for it.
+ * If that is needed, store which token each one comes from with a listener for
+ * the TokenExchangedEvent, and revoke them together.
+ *
  * @phpstan-type Restrictions array{
  *     expiry: DateTimeImmutable|null,
  *     actor: Actor|null,
@@ -113,7 +117,7 @@ class TokenExchangeGrant extends AbstractGrant
      * Let clients exchange tokens without authentication.
      *
      * Anyone who gets hold of a token can then exchange it for others, by using the identifier of a public client
-     * (RFC 8693, sections 2.1 and 5).
+     * (RFC 8693, section 2.1).
      */
     public function allowPublicClients(): void
     {

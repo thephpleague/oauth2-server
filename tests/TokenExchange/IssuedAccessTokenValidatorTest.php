@@ -160,7 +160,7 @@ class IssuedAccessTokenValidatorTest extends TestCase
         yield 'date is text' => [JwtFactory::create(['exp' => 'soon'])];
         yield 'date is infinite' => [JwtFactory::sign('{"alg":"RS256"}', '{"exp":1e999}')];
         yield 'ID token' => [JwtFactory::create(['scopes' => null, 'nonce' => 'x'])];
-        yield 'other type' => [JwtFactory::create([], ['typ' => 'logout+jwt'])];
+        yield 'other type' => [JwtFactory::create(['client_id' => 'frontend'], ['typ' => 'logout+jwt'])];
         yield 'type is a list' => [JwtFactory::create([], ['typ' => ['JWT']])];
         yield 'JWT profile without client' => [JwtFactory::create([], ['typ' => 'at+jwt'])];
         yield 'no jti' => [JwtFactory::create(['jti' => null])];

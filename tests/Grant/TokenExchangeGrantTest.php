@@ -94,6 +94,11 @@ class TokenExchangeGrantTest extends TestCase
      */
     private ?Closure $changeNewToken = null;
 
+    /**
+     * @var list<array{string, string|null}> The grant types and user identifiers passed to finalizeScopes()
+     */
+    private array $finalizedScopesFor = [];
+
     public function setUp(): void
     {
         chmod(__DIR__ . '/../Stubs/public.key', 0600);
@@ -188,7 +193,11 @@ class TokenExchangeGrantTest extends TestCase
                 : null
         );
         $scopeRepository->method('finalizeScopes')->willReturnCallback(
-            fn (array $scopes): array => [...$scopes, ...array_map(self::createScope(...), $this->appendedScopes)]
+            function (array $scopes, string $grantType, ClientEntityInterface $client, ?string $userIdentifier): array {
+                $this->finalizedScopesFor[] = [$grantType, $userIdentifier];
+
+                return [...$scopes, ...array_map(self::createScope(...), $this->appendedScopes)];
+            }
         );
 
         $server = new AuthorizationServer(
@@ -519,6 +528,15 @@ class TokenExchangeGrantTest extends TestCase
         self::assertSame('read write', $response['scope']);
     }
 
+    public function testScopeRepositoryGetsTheGrantAndTheUser(): void
+    {
+        $this->exchange($this->createGrant());
+        // The client exchanges its own token, so there is no user
+        $this->exchange($this->createGrant(), ['subject_token' => JwtFactory::create(['sub' => 'gateway', 'aud' => 'gateway'])]);
+
+        self::assertSame([[self::GRANT_TYPE, 'user1'], [self::GRANT_TYPE, null]], $this->finalizedScopesFor);
+    }
+
     public function testSubjectTokenWithoutScopes(): void
     {
         $subjectToken = JwtFactory::create(['scopes' => []]);
@@ -681,6 +699,22 @@ class TokenExchangeGrantTest extends TestCase
             $this->assertRefused('invalid_request', $this->createGrant(), $parameters);
             self::assertNull($this->policy->request);
         }
+    }
+
+    public function testEmptyMayActOfACustomValidatorAllowsNobody(): void
+    {
+        $validator = $this->createMock(TokenValidatorInterface::class);
+        $validator->method('validateToken')->willReturn(new ValidatedToken('user1', mayAct: []));
+        $grant = $this->createGrant();
+        $grant->enableSubjectTokenType(TokenType::JWT, $validator);
+
+        $this->assertRefused('invalid_request', $grant, [
+            'subject_token' => 'x',
+            'subject_token_type' => TokenType::JWT,
+            'actor_token' => JwtFactory::create(['sub' => 'agent']),
+            'actor_token_type' => TokenType::ACCESS_TOKEN,
+        ]);
+        self::assertNull($this->policy->request);
     }
 
     public function testMayActIsKept(): void
@@ -868,6 +902,27 @@ class TokenExchangeGrantTest extends TestCase
         return self::createRequest($parsed)
             ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
             ->withBody((new StreamFactory())->createStream($body));
+    }
+
+    public function testOnlyAFormIsReadAgain(): void
+    {
+        $decide = static fn () => TokenExchangeApproval::impersonation()->withResources([self::API]);
+        $request = self::createFormRequest(['audience' => 'b'], 'audience=a&audience=b')
+            ->withHeader('Content-Type', 'text/plain');
+
+        $this->createServer($this->createGrant($decide))->respondToAccessTokenRequest($request, new Response());
+
+        self::assertSame(['b'], $this->policy->request?->getAudiences());
+    }
+
+    public function testPositionInTheBodyIsKept(): void
+    {
+        $request = self::createFormRequest(['resource' => self::API], 'resource=' . self::API);
+        $request->getBody()->seek(5);
+
+        $this->createServer($this->createGrant())->respondToAccessTokenRequest($request, new Response());
+
+        self::assertSame(5, $request->getBody()->tell());
     }
 
     public function testLargeBody(): void
