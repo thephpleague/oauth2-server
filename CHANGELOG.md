@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- PSR-15 middleware for the resource server, `ResourceServerRequestMiddleware` (Issue #942)
+
+### Changed
+
+- `psr/http-factory` is now a direct dependency (Issue #942)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
