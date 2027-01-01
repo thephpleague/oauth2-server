@@ -631,15 +631,15 @@ class PushedAuthorizationRequestTest extends TestCase
     public function testBodyOfAnotherContentTypeIsNotUsed(): void
     {
         $server = $this->createServer();
-        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=a&resource=b')
+        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=urn:a&resource=urn:b')
             ->withHeader('Content-Type', 'text/plain');
         $resolved = $server->resolvePushedAuthorizationRequest($this->createAuthorizeRequest([
             'client_id' => 'confidential',
             'request_uri' => $this->push($server, $request),
         ]));
 
-        self::assertStringNotContainsString('resource=a', $resolved->getUri()->getQuery());
-        self::assertStringContainsString('resource=b', $resolved->getUri()->getQuery());
+        self::assertStringNotContainsString('resource=urn%3Aa', $resolved->getUri()->getQuery());
+        self::assertStringContainsString('resource=urn%3Ab', $resolved->getUri()->getQuery());
     }
 
     public function testSpacesAroundTheClientIdAreIgnored(): void
@@ -683,9 +683,9 @@ class PushedAuthorizationRequestTest extends TestCase
 
     public function testChangedParsedBodyTakesPrecedence(): void
     {
-        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=a&resource=b&nonce=1');
+        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=urn:a&resource=urn:b&nonce=1');
         $request = $request->withParsedBody(
-            array_merge(self::CONFIDENTIAL, ['state' => 'changed', 'resource' => 'b', 'max_age' => 60, 'nonce' => null])
+            array_merge(self::CONFIDENTIAL, ['state' => 'changed', 'resource' => 'urn:b', 'max_age' => 60, 'nonce' => null])
         );
         $server = $this->createServer();
 
@@ -697,7 +697,7 @@ class PushedAuthorizationRequestTest extends TestCase
         self::assertSame('changed', $resolved->getQueryParams()['state']);
         self::assertSame('60', $resolved->getQueryParams()['max_age']);
         self::assertArrayNotHasKey('nonce', $resolved->getQueryParams());
-        self::assertStringContainsString('resource=a&resource=b', $resolved->getUri()->getQuery());
+        self::assertStringContainsString('resource=urn%3Aa&resource=urn%3Ab', $resolved->getUri()->getQuery());
     }
 
     /**
@@ -735,7 +735,7 @@ class PushedAuthorizationRequestTest extends TestCase
     {
         $server = $this->createServer();
 
-        foreach (['resource=a&resource=b', 'resource%5B%5D=a&resource%5B%5D=b'] as $resources) {
+        foreach (['resource=urn%3Aa&resource=urn%3Ab', 'resource%5B%5D=urn%3Aa&resource%5B%5D=urn%3Ab'] as $resources) {
             // Empty pairs are not parameters
             $body = '&&' . http_build_query(self::CONFIDENTIAL) . '&' . $resources . '&';
             $resolved = $server->resolvePushedAuthorizationRequest($this->createAuthorizeRequest([
