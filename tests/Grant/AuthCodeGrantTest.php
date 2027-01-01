@@ -1180,6 +1180,7 @@ class AuthCodeGrantTest extends TestCase
             [
                 'grant_type'    => 'authorization_code',
                 'client_id'     => 'foo',
+                'client_secret' => 'bar',
                 'redirect_uri'  => self::REDIRECT_URI,
                 'code_verifier' => self::CODE_VERIFIER,
                 'code'          => $this->cryptStub->doEncrypt(
@@ -1237,6 +1238,7 @@ class AuthCodeGrantTest extends TestCase
             [],
             [
                 'client_id'  => 'foo',
+                'client_secret' => 'bar',
                 'grant_type' => 'authorization_code',
                 'code'       => $this->cryptStub->doEncrypt(
                     json_encode([
@@ -1287,6 +1289,7 @@ class AuthCodeGrantTest extends TestCase
             [],
             [
                 'client_id'  => 'foo',
+                'client_secret' => 'bar',
                 'grant_type' => 'authorization_code',
                 'redirect_uri' => 'http://bar/foo',
                 'code'       => $this->cryptStub->doEncrypt(
@@ -1338,6 +1341,7 @@ class AuthCodeGrantTest extends TestCase
             [],
             [
                 'client_id'  => 'foo',
+                'client_secret' => 'bar',
                 'grant_type' => 'authorization_code',
                 'redirect_uri' => 'http://bar/foo',
                 'code'       => $this->cryptStub->doEncrypt(

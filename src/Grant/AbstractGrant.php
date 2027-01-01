@@ -153,16 +153,17 @@ abstract class AbstractGrant implements GrantTypeInterface
 
         $client = $this->getClientEntityOrFail($clientId, $request);
 
-        if ($client->isConfidential()) {
-            if ($clientSecret === '') {
-                throw OAuthServerException::invalidRequest('client_secret');
-            }
+        // A missing secret is a failed authentication too (RFC 6749, section 5.2, "no client authentication included")
+        if (
+            $client->isConfidential()
+            && (
+                $clientSecret === ''
+                || $this->clientRepository->validateClient($clientId, $clientSecret, $this->getIdentifier()) === false
+            )
+        ) {
+            $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
 
-            if ($this->clientRepository->validateClient($clientId, $clientSecret, $this->getIdentifier()) === false) {
-                $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
-
-                throw OAuthServerException::invalidClient($request);
-            }
+            throw OAuthServerException::invalidClient($request);
         }
 
         return $client;
@@ -220,6 +221,13 @@ abstract class AbstractGrant implements GrantTypeInterface
         $clientId = $this->getRequestParameter('client_id', $request, $basicAuthUser);
 
         if ($clientId === null) {
+            // The client tried to authenticate, but the header is malformed or has an unsupported scheme
+            if ($request->getHeaderLine('Authorization') !== '') {
+                $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
+
+                throw OAuthServerException::invalidClient($request);
+            }
+
             throw OAuthServerException::invalidRequest('client_id');
         }
 

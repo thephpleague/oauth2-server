@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- A confidential client that sends no secret, and a request whose `Authorization` header names no client, now get `invalid_client` (HTTP 401, code 4) instead of `invalid_request` (HTTP 400, code 3), and the `client.authentication.failed` event is emitted (Issue #792)
+
 ### Fixed
 
 - Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and a wrong pass phrase no longer makes OpenSSL ask for one on the terminal (Issue #740)
