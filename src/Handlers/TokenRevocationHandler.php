@@ -12,6 +12,9 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\Handlers;
 
+use DateInterval;
+use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
+use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\RequestEvent;
 use LogicException;
@@ -57,6 +60,17 @@ class TokenRevocationHandler extends AbstractTokenHandler
         return $response
             ->withStatus(200)
             ->withHeader('cache-control', 'no-store');
+    }
+
+    /**
+     * The validity period is not enforced, by means of a leeway that exceeds any. A resource server may have a
+     * leeway or a clock that differs from ours, and would still accept a token that looks expired or not yet
+     * valid here. The client would be told that it is revoked. A validator set with setBearerTokenValidator()
+     * should tolerate such tokens too.
+     */
+    protected function createBearerTokenValidator(): BearerTokenValidatorInterface
+    {
+        return new BearerTokenValidator($this->accessTokenRepository, new DateInterval('P100Y'));
     }
 
     /**

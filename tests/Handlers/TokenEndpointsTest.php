@@ -324,15 +324,26 @@ class TokenEndpointsTest extends TestCase
         ];
     }
 
-    public function testRevokeInactiveTokens(): void
+    public function testRevokeUnknownToken(): void
     {
-        [$expiredAccessToken] = $this->issueTokens('client1', '-1 hour');
-
         $this->accessTokenRepository->expects(self::never())->method('revokeAccessToken');
         $this->refreshTokenRepository->expects(self::never())->method('revokeRefreshToken');
 
-        $this->revoke('client1', $expiredAccessToken);
         $this->revoke('client1', 'unknown');
+    }
+
+    /**
+     * A resource server with a leeway or another clock may still accept the token.
+     */
+    public function testRevokeExpiredAccessToken(): void
+    {
+        [$accessToken] = $this->issueTokens('client1', '-1 second');
+
+        self::assertSame(['active' => false], $this->introspect('client1', $accessToken));
+
+        $this->accessTokenRepository->expects(self::once())->method('revokeAccessToken')->with('access1');
+
+        $this->revoke('client1', $accessToken);
     }
 
     public function testRevokeRepositoryFailureCanBeRetried(): void

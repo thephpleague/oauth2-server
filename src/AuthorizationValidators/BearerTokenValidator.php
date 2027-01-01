@@ -32,8 +32,10 @@ use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 use SensitiveParameter;
+use TypeError;
 
 use function date_default_timezone_get;
+use function is_array;
 use function is_string;
 use function preg_replace;
 use function trim;
@@ -106,7 +108,8 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
         try {
             // Attempt to parse the JWT
             $token = $this->jwtConfiguration->parser()->parse($jwt);
-        } catch (Exception $exception) {
+        } catch (Exception | TypeError $exception) {
+            // lcobucci/jwt 5.6.0 raises a TypeError for a date claim that is not a scalar
             throw OAuthServerException::accessDenied($exception->getMessage(), null, $exception);
         }
 
@@ -136,9 +139,10 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
         $claims = $this->parseVerifiedClaims($token);
         $tokenId = $claims->get('jti');
 
-        // Other JWTs may be signed with the same key, e.g. an OpenID Connect ID token
-        if (!is_string($tokenId)) {
-            throw OAuthServerException::accessDenied('Access token has no identifier');
+        // Other JWTs may be signed with the same key, e.g. an OpenID Connect ID token. Access tokens always have
+        // the "scopes" claim, even if it is empty.
+        if (!is_string($tokenId) || !is_array($claims->get('scopes'))) {
+            throw OAuthServerException::accessDenied('The token is not an access token');
         }
 
         if ($this->accessTokenRepository->isAccessTokenRevoked($tokenId)) {

@@ -65,6 +65,19 @@ class AbstractTokenHandlerTest extends TestCase
         self::assertSame(['type' => 'access_token', 'data' => ['foo' => 'bar']], $result);
     }
 
+    public function testResolveAnotherJwtOfThisServer(): void
+    {
+        // Such as an OpenID Connect ID token that has an identifier
+        $idToken = $this->getJwtToken(fn (Builder $builder) =>
+            $builder->permittedFor('client1')
+                ->relatedTo('user1')
+                ->identifiedBy('id1')
+                ->expiresAt(new DateTimeImmutable('+1 hour')));
+        $request = (new ServerRequest())->withParsedBody(['token' => $idToken]);
+
+        self::assertNull((fn () => $this->resolveToken($request))->call($this->getAbstractTokenHandler()));
+    }
+
     public function testResolveAccessToken(): void
     {
         $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
@@ -83,7 +96,8 @@ class AbstractTokenHandlerTest extends TestCase
                 ->relatedTo('user1')
                 ->identifiedBy('access1')
                 ->expiresAt((new DateTimeImmutable())->setTimestamp($expireTime))
-                ->withClaim('foo', 'bar'));
+                ->withClaim('foo', 'bar')
+                ->withClaim('scopes', []));
         $request = (new ServerRequest())->withParsedBody([
             'token' => $accessToken,
         ]);
@@ -98,6 +112,7 @@ class AbstractTokenHandlerTest extends TestCase
             'jti' => 'access1',
             'exp' => $expireTime,
             'foo' => 'bar',
+            'scopes' => [],
         ]], $result);
     }
 
@@ -118,7 +133,8 @@ class AbstractTokenHandlerTest extends TestCase
             $builder->permittedFor('client1')
                 ->relatedTo('user1')
                 ->identifiedBy('access1')
-                ->expiresAt((new DateTimeImmutable())->setTimestamp($expireTime)));
+                ->expiresAt((new DateTimeImmutable())->setTimestamp($expireTime))
+                ->withClaim('scopes', []));
         $request = (new ServerRequest())->withParsedBody([
             'token' => $accessToken,
         ]);
@@ -141,7 +157,8 @@ class AbstractTokenHandlerTest extends TestCase
             $builder->permittedFor('client1')
                 ->relatedTo('user1')
                 ->identifiedBy('access1')
-                ->expiresAt((new DateTimeImmutable())->setTimestamp($expireTime)));
+                ->expiresAt((new DateTimeImmutable())->setTimestamp($expireTime))
+                ->withClaim('scopes', []));
         $request = (new ServerRequest())->withParsedBody([
             'token' => $accessToken,
         ]);
@@ -251,7 +268,7 @@ class AbstractTokenHandlerTest extends TestCase
         $handler->setAccessTokenRepository($accessTokenRepository);
 
         $request = (new ServerRequest())->withParsedBody([
-            'token' => $this->getJwtToken(static fn (Builder $builder) => $builder->permittedFor('client1')),
+            'token' => $this->getJwtToken(static fn (Builder $builder) => $builder->permittedFor('client1')->withClaim('scopes', [])),
         ]);
 
         self::assertNull((fn () => $this->resolveToken($request))->call($handler));
@@ -316,7 +333,7 @@ class AbstractTokenHandlerTest extends TestCase
         $handler->setAccessTokenRepository($accessTokenRepository);
 
         $request = (new ServerRequest())->withParsedBody([
-            'token' => $this->getJwtToken(static fn (Builder $builder) => $builder->identifiedBy('access1')),
+            'token' => $this->getJwtToken(static fn (Builder $builder) => $builder->identifiedBy('access1')->withClaim('scopes', [])),
         ]);
 
         $this->expectExceptionObject(new RuntimeException('down'));

@@ -48,13 +48,21 @@ abstract class AbstractTokenHandler extends AbstractHandler implements TokenHand
 
     protected function getBearerTokenValidator(): BearerTokenValidatorInterface
     {
-        $validator = $this->bearerTokenValidator ?? new BearerTokenValidator($this->accessTokenRepository);
+        $validator = $this->bearerTokenValidator ?? $this->createBearerTokenValidator();
 
         if ($validator instanceof BearerTokenValidator) {
             $validator->setPublicKey($this->publicKey);
         }
 
         return $validator;
+    }
+
+    /**
+     * The validator to use unless setBearerTokenValidator() was called.
+     */
+    protected function createBearerTokenValidator(): BearerTokenValidatorInterface
+    {
+        return new BearerTokenValidator($this->accessTokenRepository);
     }
 
     /**
