@@ -17,7 +17,6 @@ namespace League\OAuth2\Server\Grant;
 use DateInterval;
 use Exception;
 use League\OAuth2\Server\Exception\OAuthServerException;
-use League\OAuth2\Server\Repositories\RefreshTokenPolicyInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenEvent;
 use League\OAuth2\Server\RequestEvent;
@@ -94,8 +93,16 @@ class RefreshTokenGrant extends AbstractGrant
         if ($refreshToken !== null) {
             $this->getEmitter()->emit(new RequestRefreshTokenEvent(RequestEvent::REFRESH_TOKEN_ISSUED, $request, $refreshToken));
             $responseType->setRefreshToken($refreshToken);
-        } elseif (!$this->revokeRefreshTokens && $this->refreshTokenRepository instanceof RefreshTokenPolicyInterface) {
-            // Without rotation the old token is still valid, and the client could go on refreshing with it
+        }
+
+        // Without rotation the old token is still valid, and the client can go on refreshing with it, unless the policy
+        // refuses that token too. It may have more scopes than this request asked for. If it has the same ones, the
+        // policy has already allowed it along with the new token.
+        if (
+            !$this->revokeRefreshTokens
+            && ($refreshToken === null || self::getScopeIdentifiers($accessToken) !== $oldRefreshToken['scopes'])
+            && $this->isRefreshTokenAllowed($accessToken, $oldRefreshToken['scopes']) === false
+        ) {
             $this->refreshTokenRepository->revokeRefreshToken($oldRefreshToken['refresh_token_id']);
         }
 

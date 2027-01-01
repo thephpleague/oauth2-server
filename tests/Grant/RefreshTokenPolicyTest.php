@@ -36,6 +36,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+use function array_column;
 use function array_map;
 use function implode;
 use function in_array;
@@ -166,7 +167,8 @@ class RefreshTokenPolicyTest extends TestCase
             self::assertSame('invalid_grant', $exception->getErrorType());
         }
 
-        self::assertCount(1, $repository->policyCalls);
+        // Without rotation, the policy also decides about the old token
+        self::assertCount($rotation ? 1 : 2, $repository->policyCalls);
     }
 
     #[DataProvider('rotationProvider')]
@@ -180,9 +182,50 @@ class RefreshTokenPolicyTest extends TestCase
 
         self::assertArrayHasKey('refresh_token', $response);
         self::assertSame($rotation ? ['old-refresh-token'] : [], $repository->revoked);
+        self::assertCount(1, $repository->policyCalls);
     }
 
-    public function testOldRefreshTokenIsRevokedIfThePolicyAllowsButNoneIsCreated(): void
+    /**
+     * RFC 6749, section 6: a request for fewer scopes is only about the access token.
+     */
+    public function testOldRefreshTokenStaysValidIfOnlyTheRequestHasTooFewScopes(): void
+    {
+        $repository = new RefreshTokenPolicyRepository(self::requireOfflineAccess(...));
+        $grant = $this->createGrant('refresh_token', $repository, ['read', 'offline_access']);
+        $grant->revokeRefreshTokens(false);
+
+        $response = $this->respond(
+            $grant,
+            $this->createRequest('refresh_token', ['read', 'offline_access'], ['scope' => 'read'])
+        );
+
+        self::assertArrayNotHasKey('refresh_token', $response);
+        self::assertSame([], $repository->revoked);
+        self::assertSame([['read'], ['read', 'offline_access']], array_column($repository->policyCalls, 1));
+
+        $response = $this->respond($grant, $this->createRequest('refresh_token', ['read', 'offline_access']));
+
+        self::assertArrayHasKey('refresh_token', $response);
+    }
+
+    public function testOldRefreshTokenIsRevokedIfOnlyItsOwnScopesAreRefused(): void
+    {
+        $repository = new RefreshTokenPolicyRepository(
+            static fn (array $scopeIdentifiers): bool => !in_array('admin', $scopeIdentifiers, true)
+        );
+        $grant = $this->createGrant('refresh_token', $repository, ['read', 'admin']);
+        $grant->revokeRefreshTokens(false);
+
+        $response = $this->respond(
+            $grant,
+            $this->createRequest('refresh_token', ['read', 'admin'], ['scope' => 'read'])
+        );
+
+        self::assertArrayHasKey('refresh_token', $response);
+        self::assertSame(['old-refresh-token'], $repository->revoked);
+    }
+
+    public function testOldRefreshTokenStaysValidIfThePolicyAllowsButNoneIsCreated(): void
     {
         $repository = new RefreshTokenPolicyRepository(static fn (): bool => true, false);
         $grant = $this->createGrant('refresh_token', $repository, ['read']);
@@ -191,7 +234,7 @@ class RefreshTokenPolicyTest extends TestCase
         $response = $this->respond($grant, $this->createRequest('refresh_token', ['read']));
 
         self::assertArrayNotHasKey('refresh_token', $response);
-        self::assertSame(['old-refresh-token'], $repository->revoked);
+        self::assertSame([], $repository->revoked);
     }
 
     public function testOldRefreshTokenStaysValidWithoutPolicyAndRotation(): void

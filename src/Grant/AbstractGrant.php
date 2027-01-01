@@ -503,17 +503,7 @@ abstract class AbstractGrant implements GrantTypeInterface
             return null;
         }
 
-        if (
-            $this->refreshTokenRepository instanceof RefreshTokenPolicyInterface
-            && $this->refreshTokenRepository->shouldIssueRefreshToken(
-                $accessToken,
-                array_map(
-                    static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(),
-                    $accessToken->getScopes()
-                ),
-                $this->getIdentifier()
-            ) === false
-        ) {
+        if ($this->isRefreshTokenAllowed($accessToken, self::getScopeIdentifiers($accessToken)) === false) {
             return null;
         }
 
@@ -543,6 +533,33 @@ abstract class AbstractGrant implements GrantTypeInterface
 
         // This should never be hit. It is here to work around a PHPStan false error
         return $refreshToken;
+    }
+
+    /**
+     * Ask the policy of the refresh token repository, if it has one, whether the client may have a refresh token with
+     * these scopes.
+     *
+     * @param string[] $scopeIdentifiers
+     */
+    protected function isRefreshTokenAllowed(AccessTokenEntityInterface $accessToken, array $scopeIdentifiers): bool
+    {
+        return !$this->refreshTokenRepository instanceof RefreshTokenPolicyInterface
+            || $this->refreshTokenRepository->shouldIssueRefreshToken(
+                $accessToken,
+                $scopeIdentifiers,
+                $this->getIdentifier()
+            );
+    }
+
+    /**
+     * @return string[]
+     */
+    protected static function getScopeIdentifiers(AccessTokenEntityInterface $accessToken): array
+    {
+        return array_map(
+            static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(),
+            $accessToken->getScopes()
+        );
     }
 
     /**
