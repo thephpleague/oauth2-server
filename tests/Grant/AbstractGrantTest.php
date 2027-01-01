@@ -436,7 +436,7 @@ class AbstractGrantTest extends TestCase
         );
     }
 
-        public function testIssueAccessTokenUsesInjectedClockForExpiry(): void
+public function testIssueAccessTokenUsesInjectedClockForExpiry(): void
         {
             $accessTokenRepoMock = $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock();
             $accessTokenRepoMock->method('getNewToken')->willReturn(new AccessTokenEntity());
@@ -462,7 +462,7 @@ class AbstractGrantTest extends TestCase
             self::assertSame('2020-01-01T01:00:00+00:00', $accessToken->getExpiryDateTime()->format(DATE_ATOM));
         }
 
-            public function testIssueAuthCodeUsesInjectedClockForExpiry(): void
+    public function testIssueAuthCodeUsesInjectedClockForExpiry(): void
         {
             $authCodeRepoMock = $this->getMockBuilder(AuthCodeRepositoryInterface::class)->getMock();
             $authCodeRepoMock->method('getNewAuthCode')->willReturn(new AuthCodeEntity());
@@ -488,7 +488,7 @@ class AbstractGrantTest extends TestCase
             self::assertSame('2020-01-01T00:10:00+00:00', $authCode->getExpiryDateTime()->format(DATE_ATOM));
         }
 
-            public function testIssueRefreshTokenUsesInjectedClockForExpiry(): void
+    public function testIssueRefreshTokenUsesInjectedClockForExpiry(): void
         {
             $refreshTokenRepoMock = $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock();
             $refreshTokenRepoMock->method('getNewRefreshToken')->willReturn(new RefreshTokenEntity());
@@ -511,17 +511,17 @@ class AbstractGrantTest extends TestCase
             self::assertSame('2020-02-01T00:00:00+00:00', $refreshToken->getExpiryDateTime()->format(DATE_ATOM));
         }
 
-            private static function fixedClock(): ClockInterface
-        {
-            return new class () implements ClockInterface {
-                public function now(): DateTimeImmutable
-                {
-                    return new DateTimeImmutable('2020-01-01T00:00:00+00:00');
-                }
-            };
-        }
+        private static function fixedClock(): ClockInterface
+    {
+        return new class () implements ClockInterface {
+            public function now(): DateTimeImmutable
+            {
+                return new DateTimeImmutable('2020-01-01T00:00:00+00:00');
+            }
+        };
+    }
 
-            public function testGetCookieParameter(): void
+    public function testGetCookieParameter(): void
     {
         $grantMock = $this->getMockBuilder(AbstractGrant::class)
             ->onlyMethods(['getIdentifier', 'respondToAccessTokenRequest'])
