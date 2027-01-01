@@ -49,10 +49,13 @@ use function array_key_exists;
 use function base64_decode;
 use function bin2hex;
 use function explode;
+use function in_array;
 use function is_string;
 use function random_bytes;
+use function stripos;
 use function substr;
 use function trim;
+use function urldecode;
 
 /**
  * Abstract grant class.
@@ -208,7 +211,7 @@ abstract class AbstractGrant implements GrantTypeInterface
 
     /**
      * Gets the client credentials from the request from the request body or
-     * the Http Basic Authorization header
+     * the Http Basic Authorization header, but not from both
      *
      * @return array{0:non-empty-string,1:string}
      *
@@ -219,19 +222,43 @@ abstract class AbstractGrant implements GrantTypeInterface
         [$basicAuthUser, $basicAuthPassword] = $this->getBasicAuthCredentials($request);
 
         $clientId = $this->getRequestParameter('client_id', $request, $basicAuthUser);
+        $authorizationHeader = $request->getHeaderLine('Authorization');
+        $isBasic = stripos($authorizationHeader, 'Basic ') === 0;
+        $isOnlyAuthentication = $clientId === null && $authorizationHeader !== '';
+
+        // A Basic header without a usable user name must not be ignored in favour of the request body: a proxy or an
+        // access log may read another client from it. Another scheme only matters if nothing else names a client.
+        if (($isBasic || $isOnlyAuthentication) && trim((string) $basicAuthUser) === '') {
+            $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
+
+            throw OAuthServerException::invalidClient($request);
+        }
 
         if ($clientId === null) {
-            // The client tried to authenticate, but the header is malformed or has an unsupported scheme
-            if ($request->getHeaderLine('Authorization') !== '') {
-                $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
-
-                throw OAuthServerException::invalidClient($request);
-            }
-
             throw OAuthServerException::invalidRequest('client_id');
         }
 
-        $clientSecret = $this->getRequestParameter('client_secret', $request, $basicAuthPassword);
+        $clientSecret = $this->getRequestParameter('client_secret', $request);
+
+        if ($basicAuthUser !== null) {
+            // RFC 6749, section 2.3: "The client MUST NOT use more than one authentication method in each request."
+            if ($clientSecret !== null) {
+                throw OAuthServerException::invalidRequest(
+                    'client_secret',
+                    'Send the client secret in the `Authorization` header or in the request body, not in both'
+                );
+            }
+
+            // Section 2.3.1 wants the user name form-encoded, but many clients do not encode it
+            if (in_array($clientId, [trim($basicAuthUser), trim(urldecode($basicAuthUser))], true) === false) {
+                throw OAuthServerException::invalidRequest(
+                    'client_id',
+                    'The `client_id` parameter and the `Authorization` header name different clients'
+                );
+            }
+
+            $clientSecret = trim($basicAuthPassword);
+        }
 
         return [$clientId, $clientSecret ?? ''];
     }

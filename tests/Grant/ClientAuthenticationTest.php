@@ -31,16 +31,28 @@ use function base64_encode;
 
 class ClientAuthenticationTest extends TestCase
 {
+    private const BODY_CREDENTIALS = ['client_id' => 'confidential', 'client_secret' => 'secret'];
+
     /**
      * @return array<string, array{?string, mixed, string}>
      */
     public static function acceptedProvider(): array
     {
         return [
-            'secret in the body'                   => [null, ['client_id' => 'confidential', 'client_secret' => 'secret'], 'confidential'],
-            'empty header'                         => ['', ['client_id' => 'confidential', 'client_secret' => 'secret'], 'confidential'],
+            'secret in the body'                   => [null, self::BODY_CREDENTIALS, 'confidential'],
+            'empty header'                         => ['', self::BODY_CREDENTIALS, 'confidential'],
             'Basic'                                => [self::basic('confidential', 'secret'), [], 'confidential'],
             'Basic without parsed body'            => [self::basic('confidential', 'secret'), null, 'confidential'],
+            // Many clients send the client_id in addition to the header. It is not a second authentication.
+            'Basic, same client_id'                => [self::basic('confidential', 'secret'), ['client_id' => 'confidential'], 'confidential'],
+            'Basic, client_id and empty secret'    => [self::basic('confidential', 'secret'), ['client_id' => 'confidential', 'client_secret' => ''], 'confidential'],
+            'Basic, empty client_id'               => [self::basic('confidential', 'secret'), ['client_id' => ''], 'confidential'],
+            // RFC 6749, section 2.3.1: the user name is form-encoded
+            'Basic, encoded user name, client_id'  => [self::basic('a%40b+c', 'secret'), ['client_id' => 'a@b c'], 'a@b c'],
+            'Basic, percent sign, client_id'       => [self::basic('a%40b', 'secret'), ['client_id' => 'a%40b'], 'a%40b'],
+            // Authorization is not about the client here, e.g. it was added by a gateway
+            'other scheme, secret in the body'     => ['Bearer token', self::BODY_CREDENTIALS, 'confidential'],
+            'public client, same Basic user name'  => [self::basic('public', ''), ['client_id' => 'public'], 'public'],
             'public client'                        => [null, ['client_id' => 'public'], 'public'],
             'public client, empty secret'          => [null, ['client_id' => 'public', 'client_secret' => ''], 'public'],
             'public client, Basic, empty password' => [self::basic('public', ''), [], 'public'],
@@ -82,6 +94,14 @@ class ClientAuthenticationTest extends TestCase
             'Basic without a colon'                => ['Basic ' . base64_encode('confidential'), [], 'Basic realm="OAuth"'],
             'Basic, not base64'                    => ['Basic ||', [], 'Basic realm="OAuth"'],
             'Basic without credentials'            => ['Basic', [], 'Basic realm="OAuth"'],
+            // A header that cannot be read must not be ignored in favour of the body
+            'Basic, empty user name, body'         => [self::basic('', 'secret'), self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic, blank user name, body'         => [self::basic(' ', 'secret'), self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic, nothing but a colon, body'     => [self::basic('', ''), self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic without a colon, body'          => ['Basic ' . base64_encode('other'), self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic, sloppy base64, body'           => ['Basic ' . base64_encode('other:secret') . '!', self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic, two headers in one, body'      => [self::basic('other', 'a') . ', ' . self::basic('other', 'b'), self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic, no colon, public client_id'    => ['basic ' . base64_encode('other'), ['client_id' => 'public'], 'Basic realm="OAuth"'],
             'unsupported scheme, no client_id'     => ['Bearer token', [], 'Bearer realm="OAuth"'],
             'unsupported scheme, no client secret' => ['Bearer token', ['client_id' => 'confidential'], 'Bearer realm="OAuth"'],
         ];
@@ -108,7 +128,21 @@ class ClientAuthenticationTest extends TestCase
      */
     public static function invalidRequestProvider(): array
     {
+        $twoSecrets = 'Send the client secret in the `Authorization` header or in the request body, not in both';
+        $twoClients = 'The `client_id` parameter and the `Authorization` header name different clients';
+
         return [
+            'two secrets, equal'                 => [self::basic('confidential', 'secret'), self::BODY_CREDENTIALS, $twoSecrets],
+            'two secrets, wrong in the header'   => [self::basic('confidential', 'wrong'), self::BODY_CREDENTIALS, $twoSecrets],
+            'two secrets, wrong in the body'     => [self::basic('confidential', 'secret'), ['client_secret' => 'wrong'], $twoSecrets],
+            'two secrets, two clients'           => [self::basic('other', 'secret'), self::BODY_CREDENTIALS, $twoSecrets],
+            'two secrets, empty password'        => [self::basic('confidential', ''), self::BODY_CREDENTIALS, $twoSecrets],
+            'two secrets, public client'         => [self::basic('public', ''), ['client_id' => 'public', 'client_secret' => 'secret'], $twoSecrets],
+            'two clients'                        => [self::basic('other', 'secret'), ['client_id' => 'confidential'], $twoClients],
+            'two clients, public one in body'    => [self::basic('confidential', 'secret'), ['client_id' => 'public'], $twoClients],
+            'two clients, public one in header'  => [self::basic('public', ''), ['client_id' => 'confidential'], $twoClients],
+            'two clients, upper and lower case'  => [self::basic('Confidential', 'secret'), ['client_id' => 'confidential'], $twoClients],
+            'two clients, encoded in the body'   => [self::basic('a@b', 'secret'), ['client_id' => 'a%40b'], $twoClients],
             'nothing'                     => [null, [], 'Check the `client_id` parameter'],
             'no parsed body'              => [null, null, 'Check the `client_id` parameter'],
             'empty header'                => ['', [], 'Check the `client_id` parameter'],
