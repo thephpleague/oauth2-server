@@ -124,7 +124,9 @@ final class AuthorizationServerMetadata implements JsonSerializable
      *   this library accept, plus "none" if a grant is enabled that accepts public clients. Call
      *   setTokenEndpointAuthMethodsSupported() if your clients, or your custom grants, differ from that.
      *
-     * The endpoint URLs are not known to the library and have to be set afterwards.
+     * The endpoint URLs are not known to the library and have to be set afterwards. That includes the device
+     * authorization endpoint if the device code grant is enabled: RFC 8628 section 4 makes it optional, so the document
+     * is not refused without it, but clients then cannot find out where to start.
      *
      * @throws LogicException If no grant is enabled or the issuer is invalid
      */
