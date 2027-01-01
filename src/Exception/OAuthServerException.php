@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\Exception;
 
 use Exception;
+use League\OAuth2\Server\DPoP\DPoPChallenge;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
@@ -29,6 +30,10 @@ class OAuthServerException extends Exception
     private array $payload;
 
     private ServerRequestInterface $serverRequest;
+
+    private ?DPoPChallenge $dpopChallenge = null;
+
+    private ?string $dpopNonce = null;
 
     /**
      * Throw a new exception.
@@ -72,6 +77,19 @@ class OAuthServerException extends Exception
     public function setServerRequest(ServerRequestInterface $serverRequest): void
     {
         $this->serverRequest = $serverRequest;
+    }
+
+    /**
+     * Set the DPoP challenge a resource server sends in the `WWW-Authenticate` header
+     */
+    public function setDPoPChallenge(DPoPChallenge $dpopChallenge): void
+    {
+        $this->dpopChallenge = $dpopChallenge;
+    }
+
+    public function getDPoPChallenge(): ?DPoPChallenge
+    {
+        return $this->dpopChallenge;
     }
 
     /**
@@ -266,6 +284,49 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Invalid DPoP proof error (RFC 9449, sections 5 and 7.1).
+     *
+     * @param DPoPChallenge|null $challenge Only for resource servers, which respond with 401 instead of 400
+     */
+    public static function invalidDPoPProof(?string $hint = null, ?DPoPChallenge $challenge = null, ?Throwable $previous = null): static
+    {
+        $exception = new static(
+            'The DPoP proof is missing or invalid.',
+            20,
+            'invalid_dpop_proof',
+            $challenge === null ? 400 : 401,
+            $hint,
+            null,
+            $previous
+        );
+
+        $exception->dpopChallenge = $challenge?->withError($exception->getErrorType(), $exception->getMessage());
+
+        return $exception;
+    }
+
+    /**
+     * The DPoP proof has no nonce, or not a recent one (RFC 9449, sections 8 and 9).
+     *
+     * @param non-empty-string   $nonce     The nonce to use. Printable ASCII without spaces, `"` and `\`
+     * @param DPoPChallenge|null $challenge Only for resource servers, which respond with 401 instead of 400
+     */
+    public static function useDPoPNonce(string $nonce, ?DPoPChallenge $challenge = null): static
+    {
+        $exception = new static(
+            'The DPoP proof must contain the nonce supplied by the server.',
+            21,
+            'use_dpop_nonce',
+            $challenge === null ? 400 : 401
+        );
+
+        $exception->dpopChallenge = $challenge?->withError($exception->getErrorType(), $exception->getMessage());
+        $exception->dpopNonce = $nonce;
+
+        return $exception;
+    }
+
+    /**
      * Generate a HTTP response.
      */
     public function generateHttpResponse(ResponseInterface $response, bool $useFragment = false, int $jsonOptions = 0): ResponseInterface
@@ -320,6 +381,18 @@ class OAuthServerException extends Exception
             $authScheme = str_starts_with($this->serverRequest->getHeader('Authorization')[0], 'Bearer') ? 'Bearer' : 'Basic';
 
             $headers['WWW-Authenticate'] = $authScheme . ' realm="OAuth"';
+        }
+
+        if ($this->dpopChallenge !== null) {
+            $headers['WWW-Authenticate'] = isset($headers['WWW-Authenticate'])
+                ? $headers['WWW-Authenticate'] . ', ' . $this->dpopChallenge->toHeaderValue()
+                : $this->dpopChallenge->toHeaderValue();
+        }
+
+        if ($this->dpopNonce !== null) {
+            $headers['DPoP-Nonce'] = $this->dpopNonce;
+            // A cached response would supply an old nonce (RFC 9449, section 8.2)
+            $headers['Cache-Control'] = 'no-store';
         }
 
         return $headers;
