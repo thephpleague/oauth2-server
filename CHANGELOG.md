@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Authorization server metadata (RFC 8414): `AuthorizationServerMetadata`, which can be created from a configured `AuthorizationServer` (PR #XXXX)
+- `AuthorizationServer::getEnabledGrantTypes()` and the optional `AuthorizationEndpointMetadataInterface` for grants that use the authorization endpoint (PR #XXXX)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
