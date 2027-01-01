@@ -232,7 +232,9 @@ class AuthorizationServer implements EmitterAwareInterface
     /**
      * Complete an authorization request
      *
-     * This uses up the request URI of a pushed authorization request, whether the user approved or denied the request.
+     * This uses up the request URI of a pushed authorization request, whether the user approved or denied the request. It
+     * is used up before anything is issued and stays used if completing the request fails after that, so the client then
+     * has to push a new one. Only a missing user and a grant type that is not enabled are found out before.
      *
      * @throws OAuthServerException
      */
@@ -245,6 +247,7 @@ class AuthorizationServer implements EmitterAwareInterface
             : null;
 
         if ($pushedRequestUri !== null) {
+            $this->assertCanBeCompleted($authRequest);
             $this->getPushedAuthorizationRequestHandler()->claimRequestUri($pushedRequestUri);
         } elseif (
             // Also checked here, in case the application lost the request URI between the two steps
@@ -317,6 +320,22 @@ class AuthorizationServer implements EmitterAwareInterface
     {
         return $this->pushedAuthorizationRequestHandler
             ?? throw new LogicException('Call enablePushedAuthorizationRequests() to use pushed authorization requests');
+    }
+
+    /**
+     * Find mistakes of the application before the request URI is used up, so that it can complete the request again.
+     *
+     * @throws LogicException
+     */
+    private function assertCanBeCompleted(AuthorizationRequestInterface $authRequest): void
+    {
+        if (!isset($this->enabledGrantTypes[$authRequest->getGrantTypeId()])) {
+            throw new LogicException('The grant type of the authorization request is not enabled');
+        }
+
+        if ($authRequest->getUser() === null) {
+            throw new LogicException('An instance of UserEntityInterface should be set on the AuthorizationRequest');
+        }
     }
 
     private function clientRequiresPushedAuthorizationRequests(AuthorizationRequestInterface $authRequest): bool

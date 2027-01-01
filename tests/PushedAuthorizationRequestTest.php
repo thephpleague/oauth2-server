@@ -37,6 +37,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
 
 use function array_key_first;
 use function array_merge;
@@ -800,6 +801,61 @@ class PushedAuthorizationRequestTest extends TestCase
         }
 
         $this->catchError(fn () => $server->validateAuthorizationRequest($request), 'invalid_request_uri');
+    }
+
+    public function testMistakesOfTheApplicationDoNotUseUpTheRequestUri(): void
+    {
+        $server = $this->createServer();
+        $authRequest = $server->validateAuthorizationRequest($this->createAuthorizeRequest([
+            'client_id' => 'confidential',
+            'request_uri' => $this->push($server, $this->createPushRequest(self::CONFIDENTIAL)),
+        ]));
+
+        try {
+            $server->completeAuthorizationRequest($authRequest, new Response());
+            self::fail('The user is missing');
+        } catch (LogicException) {
+            self::assertCount(1, $this->repository->payloads);
+        }
+
+        $authRequest->setGrantTypeId('unknown');
+
+        try {
+            $this->complete($server, $authRequest);
+            self::fail('The grant type is not enabled');
+        } catch (LogicException) {
+            self::assertCount(1, $this->repository->payloads);
+        }
+
+        $authRequest->setGrantTypeId('authorization_code');
+        self::assertSame(302, $this->complete($server, $authRequest)->getStatusCode());
+        self::assertSame([], $this->repository->payloads);
+    }
+
+    public function testRequestUriStaysUsedIfTheGrantFails(): void
+    {
+        $server = $this->createServer();
+        $authRequest = $server->validateAuthorizationRequest($this->createAuthorizeRequest([
+            'client_id' => 'confidential',
+            'request_uri' => $this->push($server, $this->createPushRequest(self::CONFIDENTIAL)),
+        ]));
+        $authCodeRepository = $this->createMock(AuthCodeRepositoryInterface::class);
+        $authCodeRepository->method('getNewAuthCode')->willThrowException(new RuntimeException('The database is down'));
+        $server->enableGrantType(new AuthCodeGrant(
+            $authCodeRepository,
+            $this->createMock(RefreshTokenRepositoryInterface::class),
+            new DateInterval('PT10M')
+        ));
+
+        try {
+            $this->complete($server, $authRequest);
+            self::fail('No exception was thrown');
+        } catch (RuntimeException) {
+            self::assertSame([], $this->repository->payloads);
+        }
+
+        $server->enableGrantType($this->createAuthCodeGrant());
+        $this->catchError(fn () => $this->complete($server, $authRequest), 'invalid_request_uri');
     }
 
     public function testRequestUriSurvivesTheSessionAndMayExpireBeforeCompletion(): void

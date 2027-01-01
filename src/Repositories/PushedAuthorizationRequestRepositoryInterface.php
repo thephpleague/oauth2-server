@@ -48,7 +48,7 @@ interface PushedAuthorizationRequestRepositoryInterface extends RepositoryInterf
      *     DELETE FROM pushed_authorization_requests WHERE reference = ?
      *
      * It is called when the authorization request is completed, right before the user is sent back to the client. Do not
-     * check the expiry here, see $keepUntil above. If completing the request fails, it stays used.
+     * check the expiry here, see $keepUntil above. If completing the request fails after this, it stays used.
      *
      * @return bool False if the request was already claimed or doesn't exist
      */
