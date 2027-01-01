@@ -13,7 +13,6 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\Grant;
 
 use DateInterval;
-use DateTimeImmutable;
 use Exception;
 use InvalidArgumentException;
 use League\OAuth2\Server\CodeChallengeVerifiers\CodeChallengeVerifierInterface;
@@ -47,7 +46,6 @@ use function json_encode;
 use function preg_match;
 use function property_exists;
 use function sprintf;
-use function time;
 
 class AuthCodeGrant extends AbstractAuthorizeGrant
 {
@@ -205,7 +203,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             throw OAuthServerException::invalidRequest('code', 'Authorization code malformed');
         }
 
-        if (time() > $authCodePayload->expire_time) {
+        if ($this->now()->getTimestamp() > $authCodePayload->expire_time) {
             throw OAuthServerException::invalidGrant('Authorization code has expired');
         }
 
@@ -370,7 +368,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
                 'auth_code_id'          => $authCode->getIdentifier(),
                 'scopes'                => $authCode->getScopes(),
                 'user_id'               => $authCode->getUserIdentifier(),
-                'expire_time'           => (new DateTimeImmutable())->add($this->authCodeTTL)->getTimestamp(),
+                'expire_time'           => $this->now()->add($this->authCodeTTL)->getTimestamp(),
                 'code_challenge'        => $authorizationRequest->getCodeChallenge(),
                 'code_challenge_method' => $authorizationRequest->getCodeChallengeMethod(),
             ];
