@@ -194,6 +194,11 @@ class JwtKeyTest extends TestCase
         ];
         yield 'RSA private key' => [KeyPair::rsa()->private, 'Public key could not be read'];
         yield 'EC private key' => [KeyPair::ec('prime256v1')->private, 'Public key could not be read'];
+        // On a terminal, OpenSSL would ask for the pass phrase
+        yield 'encrypted private key' => [
+            self::encrypt(KeyPair::rsa()->private, 'secret'),
+            'Public key could not be read',
+        ];
         yield 'not a key' => [
             "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n",
             'Public key could not be read',
