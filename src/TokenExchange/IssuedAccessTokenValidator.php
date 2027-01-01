@@ -28,6 +28,7 @@ use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
+use LogicException;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 use SensitiveParameter;
@@ -98,6 +99,13 @@ class IssuedAccessTokenValidator implements TokenValidatorInterface
         );
 
         $this->leeway = $leeway ?? new DateInterval('PT0S');
+
+        $now = new DateTimeImmutable();
+
+        // The "invert" property does not tell: DateInterval::createFromDateString('-30 seconds') does not set it
+        if ($now->add($this->leeway) < $now) {
+            throw new LogicException('The leeway cannot be negative');
+        }
     }
 
     /**

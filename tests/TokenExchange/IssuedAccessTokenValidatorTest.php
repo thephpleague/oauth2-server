@@ -15,6 +15,7 @@ use League\OAuth2\Server\TokenExchange\ValidatedToken;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\ScopeEntity;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -271,6 +272,18 @@ class IssuedAccessTokenValidatorTest extends TestCase
         $this->expectException(OAuthServerException::class);
 
         $this->validate(JwtFactory::create(['exp' => time() - 1]), leeway: $leeway);
+    }
+
+    public function testNegativeLeewayIsRefused(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('The leeway cannot be negative');
+
+        new IssuedAccessTokenValidator(
+            self::createStub(AccessTokenRepositoryInterface::class),
+            'file://' . __DIR__ . '/../Stubs/public.key',
+            DateInterval::createFromDateString('-30 seconds')
+        );
     }
 
     public function testRepositoryFailureIsNotHidden(): void
