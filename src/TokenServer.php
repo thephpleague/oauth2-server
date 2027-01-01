@@ -31,6 +31,11 @@ use SensitiveParameter;
  *
  * Clients authenticate as they do at the token endpoint, except that no grant type is involved:
  * ClientRepositoryInterface::validateClient() is called with null as the grant type.
+ *
+ * Use a key pair for one issuer only. Every access token that was signed with the private key is taken for one of this
+ * server, and an "iss" claim is not checked. If several issuers, for example the tenants of one installation, share the
+ * key pair, introspection reports the tokens of the others as active, unless the access token repository treats unknown
+ * identifiers as revoked.
  */
 class TokenServer implements EmitterAwareInterface
 {
