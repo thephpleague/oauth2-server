@@ -8,6 +8,7 @@ use DateInterval;
 use DateTimeImmutable;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
+use League\OAuth2\Server\BearerChallenge;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Middleware\ResourceServerMiddleware;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
@@ -110,5 +111,32 @@ class ResourceServerMiddlewareTest extends TestCase
         );
 
         self::assertEquals(401, $response->getStatusCode());
+    }
+
+    public function testErrorResponseWithBearerChallenge(): void
+    {
+        $server = new ResourceServer(
+            $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock(),
+            'file://' . __DIR__ . '/../Stubs/public.key'
+        );
+        $server->setBearerChallenge(new BearerChallenge(resourceMetadataUrl: 'https://api.example.com/metadata'));
+
+        $middleware = new ResourceServerMiddleware($server);
+        $next = static fn () => self::fail('The request should have been rejected');
+
+        $response = $middleware->__invoke(new ServerRequest(), new Response(), $next);
+
+        self::assertSame(401, $response->getStatusCode());
+        self::assertSame(
+            ['Bearer resource_metadata="https://api.example.com/metadata"'],
+            $response->getHeader('WWW-Authenticate')
+        );
+
+        $request = (new ServerRequest())->withHeader('Authorization', 'Bearer invalid');
+        $response = $middleware->__invoke($request, new Response(), $next);
+
+        self::assertSame(401, $response->getStatusCode());
+        self::assertStringStartsWith('Bearer error="invalid_token", ', $response->getHeaderLine('WWW-Authenticate'));
+        self::assertStringContainsString('"error":"invalid_token"', (string) $response->getBody());
     }
 }

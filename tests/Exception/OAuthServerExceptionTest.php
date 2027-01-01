@@ -149,4 +149,22 @@ class OAuthServerExceptionTest extends TestCase
 
         self::assertSame('invalid_grant', $exception->getErrorType());
     }
+
+    public function testInvalidTokenAlwaysHasChallenge(): void
+    {
+        $exception = OAuthServerException::invalidToken('Some hint');
+
+        self::assertSame(19, $exception->getCode());
+        self::assertSame('Some hint', $exception->getHint());
+        self::assertSame(
+            'Bearer error="invalid_token", error_description="The access token provided is expired, revoked, malformed, '
+            . 'or invalid for other reasons."',
+            $exception->getHttpHeaders()['WWW-Authenticate']
+        );
+    }
+
+    public function testAccessDeniedHasNoChallengeByDefault(): void
+    {
+        self::assertArrayNotHasKey('WWW-Authenticate', OAuthServerException::accessDenied()->getHttpHeaders());
+    }
 }

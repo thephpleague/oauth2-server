@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in `WWW-Authenticate: Bearer` challenges (RFC 6750 section 3) for requests rejected by the resource server with `ResourceServer::setBearerChallenge()` (PR #XXXX)
+- `insufficient_scope` and `invalid_token` errors for resource servers with `OAuthServerException::insufficientScope()`, `OAuthServerException::invalidToken()` and `ResourceServer::insufficientScope()` (PR #XXXX)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added

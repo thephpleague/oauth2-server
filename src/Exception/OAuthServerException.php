@@ -13,6 +13,8 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\Exception;
 
 use Exception;
+use InvalidArgumentException;
+use League\OAuth2\Server\BearerChallenge;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
@@ -29,6 +31,8 @@ class OAuthServerException extends Exception
     private array $payload;
 
     private ServerRequestInterface $serverRequest;
+
+    private ?BearerChallenge $bearerChallenge = null;
 
     /**
      * Throw a new exception.
@@ -72,6 +76,19 @@ class OAuthServerException extends Exception
     public function setServerRequest(ServerRequestInterface $serverRequest): void
     {
         $this->serverRequest = $serverRequest;
+    }
+
+    /**
+     * Set the challenge a resource server sends in the `WWW-Authenticate` header
+     */
+    public function setBearerChallenge(BearerChallenge $bearerChallenge): void
+    {
+        $this->bearerChallenge = $bearerChallenge;
+    }
+
+    public function getBearerChallenge(): ?BearerChallenge
+    {
+        return $this->bearerChallenge;
     }
 
     /**
@@ -266,6 +283,68 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Insufficient scope error of a resource server (RFC 6750, section 3.1).
+     *
+     * @param list<string>         $requiredScopes   All scopes the operation requires
+     * @param string|null          $errorDescription Printable ASCII without `"` and `\`
+     * @param BearerChallenge|null $challenge        Supplies the other parameters of the challenge
+     *
+     * @throws InvalidArgumentException If the scopes are empty or malformed, or the description is malformed
+     */
+    public static function insufficientScope(array $requiredScopes, ?string $errorDescription = null, ?BearerChallenge $challenge = null, ?Throwable $previous = null): static
+    {
+        if ($requiredScopes === []) {
+            throw new InvalidArgumentException('At least one required scope must be given');
+        }
+
+        if ($errorDescription !== null && !BearerChallenge::isValidErrorText($errorDescription)) {
+            throw new InvalidArgumentException(
+                'The error description must only contain characters allowed by RFC 6750, section 3'
+            );
+        }
+
+        $exception = new static(
+            $errorDescription ?? 'The request requires higher privileges than provided by the access token.',
+            18,
+            'insufficient_scope',
+            403,
+            null,
+            null,
+            $previous
+        );
+
+        $exception->setBearerChallenge(
+            (new BearerChallenge(scopes: $requiredScopes))->withDefaults($challenge ?? new BearerChallenge())
+        );
+
+        return $exception;
+    }
+
+    /**
+     * Invalid token error of a resource server (RFC 6750, section 3.1).
+     *
+     * Only use this when the request contained an access token.
+     *
+     * @param BearerChallenge|null $challenge Supplies the other parameters of the challenge
+     */
+    public static function invalidToken(?string $hint = null, ?BearerChallenge $challenge = null, ?Throwable $previous = null): static
+    {
+        $exception = new static(
+            'The access token provided is expired, revoked, malformed, or invalid for other reasons.',
+            19,
+            'invalid_token',
+            401,
+            $hint,
+            null,
+            $previous
+        );
+
+        $exception->setBearerChallenge($challenge ?? new BearerChallenge());
+
+        return $exception;
+    }
+
+    /**
      * Generate a HTTP response.
      */
     public function generateHttpResponse(ResponseInterface $response, bool $useFragment = false, int $jsonOptions = 0): ResponseInterface
@@ -320,9 +399,27 @@ class OAuthServerException extends Exception
             $authScheme = str_starts_with($this->serverRequest->getHeader('Authorization')[0], 'Bearer') ? 'Bearer' : 'Basic';
 
             $headers['WWW-Authenticate'] = $authScheme . ' realm="OAuth"';
+        } elseif ($this->bearerChallenge !== null) {
+            $headers['WWW-Authenticate'] = $this->getBearerChallengeHeader($this->bearerChallenge);
         }
 
         return $headers;
+    }
+
+    private function getBearerChallengeHeader(BearerChallenge $challenge): string
+    {
+        // `access_denied` is not an error code of RFC 6750. It remains when the
+        // request had no token, in which case no error information should be
+        // included in the challenge (section 3.1).
+        if ($this->errorType === 'access_denied') {
+            return $challenge->toHeaderValue();
+        }
+
+        // The message may come from a custom validator. The description is
+        // optional and also part of the body, so leave it out if it does not fit.
+        $description = BearerChallenge::isValidErrorText($this->getMessage()) ? $this->getMessage() : null;
+
+        return $challenge->toHeaderValue($this->errorType, $description);
     }
 
     /**
