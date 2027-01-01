@@ -47,14 +47,17 @@ use League\Uri\Exceptions\SyntaxError;
 use League\Uri\Uri;
 use LogicException;
 use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
 use TypeError;
 
 use function array_diff;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
+use function array_values;
 use function base64_decode;
 use function bin2hex;
+use function count;
 use function explode;
 use function in_array;
 use function is_array;
@@ -62,8 +65,10 @@ use function is_string;
 use function preg_match;
 use function random_bytes;
 use function str_contains;
+use function stripos;
 use function substr;
 use function trim;
+use function urldecode;
 
 /**
  * Abstract grant class.
@@ -598,18 +603,25 @@ abstract class AbstractGrant implements GrantTypeInterface
      * Retrieve a request parameter that may be repeated, such as the RFC 8707
      * `resource` parameter, without coercing it to a string.
      *
+     * PHP keeps only the last value of `name=a&name=b`. If the raw body is
+     * still readable all values are returned, otherwise only the last one.
+     *
      * @throws OAuthServerException When the value is neither null, string, nor array.
      *
      * @return string|array<array-key, mixed>|null
      */
     protected function getRawRequestParameter(string $parameter, ServerRequestInterface $request): string|array|null
     {
-        return $this->extractRawParameterValue((array) $request->getParsedBody(), $parameter);
+        $value = $this->extractRawParameterValue((array) $request->getParsedBody(), $parameter);
+
+        return is_string($value)
+            ? $this->restoreRepeatedValues($parameter, $value, $this->getUrlEncodedBody($request))
+            : $value;
     }
 
     /**
      * Retrieve a query string parameter that may be repeated. See
-     * {@see getRawRequestParameter()}.
+     * {@see getRawRequestParameter()}; the raw query is taken from the URI.
      *
      * @throws OAuthServerException When the value is neither null, string, nor array.
      *
@@ -617,7 +629,11 @@ abstract class AbstractGrant implements GrantTypeInterface
      */
     protected function getRawQueryStringParameter(string $parameter, ServerRequestInterface $request): string|array|null
     {
-        return $this->extractRawParameterValue($request->getQueryParams(), $parameter);
+        $value = $this->extractRawParameterValue($request->getQueryParams(), $parameter);
+
+        return is_string($value)
+            ? $this->restoreRepeatedValues($parameter, $value, $request->getUri()->getQuery())
+            : $value;
     }
 
     /**
@@ -636,6 +652,58 @@ abstract class AbstractGrant implements GrantTypeInterface
         }
 
         throw OAuthServerException::invalidRequest($parameter);
+    }
+
+    /**
+     * Find the values of `name=a&name=b` that PHP dropped.
+     *
+     * The raw string is only trusted when its last value is the parsed one.
+     * Otherwise the parsed parameters were replaced, e.g. by a middleware, and
+     * take precedence.
+     *
+     * @return string|list<string>
+     */
+    private function restoreRepeatedValues(string $parameter, string $parsedValue, string $encoded): string|array
+    {
+        $values = [];
+
+        foreach (explode('&', $encoded) as $pair) {
+            [$name, $value] = explode('=', $pair, 2) + [1 => ''];
+
+            if (urldecode($name) === $parameter) {
+                $values[] = urldecode($value);
+            }
+        }
+
+        if (count($values) < 2 || $values[count($values) - 1] !== $parsedValue) {
+            return $parsedValue;
+        }
+
+        // Parameters without a value are treated as omitted (RFC 6749 section 3.2)
+        return array_values(array_filter($values, static fn (string $value): bool => $value !== ''));
+    }
+
+    private function getUrlEncodedBody(ServerRequestInterface $request): string
+    {
+        $body = $request->getBody();
+
+        if (
+            stripos($request->getHeaderLine('Content-Type'), 'application/x-www-form-urlencoded') !== 0
+            || !$body->isReadable()
+            || !$body->isSeekable()
+        ) {
+            return '';
+        }
+
+        try {
+            $position = $body->tell();
+            $contents = (string) $body;
+            $body->seek($position);
+        } catch (RuntimeException) {
+            return '';
+        }
+
+        return $contents;
     }
 
     /**

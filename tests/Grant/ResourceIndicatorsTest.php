@@ -8,6 +8,8 @@ use DateInterval;
 use DateTimeImmutable;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
+use Laminas\Diactoros\StreamFactory;
+use Laminas\Diactoros\Uri;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
 use Lcobucci\JWT\UnencryptedToken;
@@ -530,6 +532,72 @@ class ResourceIndicatorsTest extends TestCase
         $this->expectExceptionCode(16);
 
         $server->respondToDeviceAuthorizationRequest($this->tokenRequest(['resource' => self::A]), new Response());
+    }
+
+    /**
+     * PHP collapses `resource=a&resource=b` to the last value.
+     *
+     * @return iterable<string, array{string, string|string[], string[]|null}>
+     */
+    public static function provideRepeatedParameters(): iterable
+    {
+        $a = 'resource=' . self::A;
+        $b = 'resource=' . self::B;
+
+        yield 'repeated' => ["$a&x=y&$b", self::B, [self::A, self::B]];
+        yield 'encoded' => ['%72esource=https%3A%2F%2Fa.example.com%2F&' . $b, self::B, [self::A, self::B]];
+        yield 'single' => [$b, self::B, [self::B]];
+        yield 'brackets' => ["resource[]=$a&resource[]=$b", [self::A, self::B], [self::A, self::B]];
+        yield 'last one without value' => ["$a&resource=", '', [self::A]];
+        yield 'all without value' => ['resource=&resource', '', null];
+        yield 'raw string not available' => ['', self::B, [self::B]];
+        yield 'replaced by a middleware' => ["$a&$b", self::C, [self::C]];
+        yield 'similar names' => ["my_$a&{$a}&resources=$b", self::A, [self::A]];
+    }
+
+    /**
+     * @param string|string[] $parsed
+     * @param string[]|null   $expected
+     */
+    #[DataProvider('provideRepeatedParameters')]
+    public function testRepeatedParametersInBody(string $raw, string|array $parsed, ?array $expected): void
+    {
+        $body = (new StreamFactory())->createStream($raw);
+        $body->seek(0);
+        $request = $this->tokenRequest(['grant_type' => 'client_credentials', 'resource' => $parsed])
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8')
+            ->withBody($body);
+
+        $response = $this->createServer()->respondToAccessTokenRequest($request, new Response());
+
+        self::assertSame($expected, $this->resourcesOf((array) json_decode((string) $response->getBody(), true)));
+        self::assertSame(0, $body->tell());
+    }
+
+    public function testBodyOfAnotherContentTypeIsNotParsed(): void
+    {
+        $request = $this->tokenRequest(['grant_type' => 'client_credentials', 'resource' => self::B])
+            ->withHeader('Content-Type', 'text/plain')
+            ->withBody((new StreamFactory())->createStream('resource=' . self::A . '&resource=' . self::B));
+
+        $response = $this->createServer()->respondToAccessTokenRequest($request, new Response());
+
+        self::assertSame([self::B], $this->resourcesOf((array) json_decode((string) $response->getBody(), true)));
+    }
+
+    /**
+     * @param string|string[] $parsed
+     * @param string[]|null   $expected
+     */
+    #[DataProvider('provideRepeatedParameters')]
+    public function testRepeatedParametersInQuery(string $raw, string|array $parsed, ?array $expected): void
+    {
+        $authRequest = $this->createServer()->validateAuthorizationRequest(
+            $this->authorizationRequest('code', $parsed)->withUri(new Uri('https://as.example.com/authorize?' . $raw))
+        );
+
+        self::assertInstanceOf(AuthorizationRequest::class, $authRequest);
+        self::assertSame($expected ?? [], $authRequest->getResources());
     }
 
     private function createServer(?ResponseTypeInterface $responseType = null): AuthorizationServer
