@@ -23,6 +23,7 @@ use Lcobucci\JWT\UnencryptedToken;
 use Lcobucci\JWT\Validation\Constraint\LooseValidAt;
 use Lcobucci\JWT\Validation\Constraint\SignedWith;
 use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
+use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\CryptTrait;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -132,10 +133,19 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
         }
 
         // Return the request with additional attributes
-        return $request
+        $request = $request
             ->withAttribute('oauth_access_token_id', $claims->get('jti'))
             ->withAttribute('oauth_client_id', $claims->get('aud')[0])
             ->withAttribute('oauth_user_id', $claims->get('sub'))
             ->withAttribute('oauth_scopes', $claims->get('scopes'));
+
+        // RFC 9470: set "oauth_acr" and "oauth_auth_time" if this token has them, and never keep those of something else
+        $request = $request->withoutAttribute('oauth_acr')->withoutAttribute('oauth_auth_time');
+
+        foreach (AuthenticationContext::fromClaims($claims->all())?->toClaims() ?? [] as $name => $value) {
+            $request = $request->withAttribute('oauth_' . $name, $value);
+        }
+
+        return $request;
     }
 }

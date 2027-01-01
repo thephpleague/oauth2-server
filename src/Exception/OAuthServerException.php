@@ -13,12 +13,16 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\Exception;
 
 use Exception;
+use InvalidArgumentException;
+use League\OAuth2\Server\AuthenticationRequirements;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
 
 use function htmlspecialchars;
 use function http_build_query;
+use function implode;
+use function preg_match;
 use function sprintf;
 
 class OAuthServerException extends Exception
@@ -29,6 +33,8 @@ class OAuthServerException extends Exception
     private array $payload;
 
     private ServerRequestInterface $serverRequest;
+
+    private ?AuthenticationRequirements $authenticationRequirements = null;
 
     /**
      * Throw a new exception.
@@ -266,6 +272,63 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Unmet authentication requirements error of an authorization server
+     * (RFC 9470, section 5): the user was not authenticated in the way or as
+     * recently as the client asked for.
+     *
+     * Completing an authorization request with an authentication context that is
+     * not good enough throws this with the right redirect URI.
+     */
+    public static function unmetAuthenticationRequirements(?string $hint = null, ?string $redirectUri = null): static
+    {
+        return new static(
+            'The authorization server is unable to meet the requirements of the client for the authentication of the user.',
+            30,
+            'unmet_authentication_requirements',
+            400,
+            $hint,
+            $redirectUri
+        );
+    }
+
+    /**
+     * Insufficient user authentication error of a resource server (RFC 9470,
+     * section 3).
+     *
+     * @param string|null $errorDescription Printable ASCII without `"` and `\`
+     *
+     * @throws InvalidArgumentException If the description is malformed
+     */
+    public static function insufficientUserAuthentication(AuthenticationRequirements $requirements, ?string $errorDescription = null): static
+    {
+        // It is also sent in a header, and RFC 6750, section 3 has no room for other characters there
+        if ($errorDescription !== null && preg_match('/\A[\x20-\x21\x23-\x5B\x5D-\x7E]+\z/', $errorDescription) !== 1) {
+            throw new InvalidArgumentException(
+                'The error description must only contain characters allowed by RFC 6750, section 3'
+            );
+        }
+
+        $exception = new static(
+            $errorDescription ?? 'The authentication of the user does not meet the requirements of the protected resource.',
+            31,
+            'insufficient_user_authentication',
+            401
+        );
+
+        $exception->authenticationRequirements = $requirements;
+
+        return $exception;
+    }
+
+    /**
+     * Get the requirements that an `insufficient_user_authentication` error is about.
+     */
+    public function getAuthenticationRequirements(): ?AuthenticationRequirements
+    {
+        return $this->authenticationRequirements;
+    }
+
+    /**
      * Generate a HTTP response.
      */
     public function generateHttpResponse(ResponseInterface $response, bool $useFragment = false, int $jsonOptions = 0): ResponseInterface
@@ -320,9 +383,29 @@ class OAuthServerException extends Exception
             $authScheme = str_starts_with($this->serverRequest->getHeader('Authorization')[0], 'Bearer') ? 'Bearer' : 'Basic';
 
             $headers['WWW-Authenticate'] = $authScheme . ' realm="OAuth"';
+        } elseif ($this->authenticationRequirements !== null) {
+            $headers['WWW-Authenticate'] = $this->getAuthenticationChallengeHeader($this->authenticationRequirements);
         }
 
         return $headers;
+    }
+
+    private function getAuthenticationChallengeHeader(AuthenticationRequirements $requirements): string
+    {
+        $parameters = [
+            'error' => $this->errorType,
+            'error_description' => $this->getMessage(),
+            ...$requirements->toChallengeParameters(),
+        ];
+
+        $pairs = [];
+
+        // All values have been checked when they were set, and none can contain a quote or a backslash
+        foreach ($parameters as $name => $value) {
+            $pairs[] = $name . '="' . $value . '"';
+        }
+
+        return 'Bearer ' . implode(', ', $pairs);
     }
 
     /**
