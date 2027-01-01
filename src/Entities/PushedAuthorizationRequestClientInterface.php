@@ -23,6 +23,9 @@ interface PushedAuthorizationRequestClientInterface
      *
      * This is also enforced while the server does not accept pushed authorization requests. The client then cannot use
      * the authorization endpoint at all.
+     *
+     * The client is taken from the authorization request. A custom grant that does not set it there has to check this
+     * itself.
      */
     public function requiresPushedAuthorizationRequests(): bool;
 }

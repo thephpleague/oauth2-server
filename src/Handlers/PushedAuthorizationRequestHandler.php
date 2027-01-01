@@ -162,7 +162,7 @@ final class PushedAuthorizationRequestHandler
         try {
             $authorizationRequest = $grantType->validateAuthorizationRequest($authorizationHttpRequest);
         } catch (OAuthServerException $exception) {
-            throw $this->toDirectError($exception, $request);
+            throw $this->toDirectError($exception);
         }
 
         // Find out now rather than when the user arrives
@@ -359,7 +359,7 @@ final class PushedAuthorizationRequestHandler
     /**
      * Turn an error of the authorization endpoint into one that can be returned to the client directly.
      */
-    private function toDirectError(OAuthServerException $exception, ServerRequestInterface $request): OAuthServerException
+    private function toDirectError(OAuthServerException $exception): OAuthServerException
     {
         // The client has been authenticated by now. The grants also use this error for a redirect URI that is missing
         // or not registered, for which RFC 9126 section 2.3 suggests invalid_request.
@@ -381,7 +381,6 @@ final class PushedAuthorizationRequestHandler
             $exception
         );
         $directError->setPayload($exception->getPayload());
-        $directError->setServerRequest($request);
 
         return $directError;
     }
