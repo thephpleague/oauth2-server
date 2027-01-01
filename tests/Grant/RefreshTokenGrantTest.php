@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LeagueTests\Grant;
 
 use DateInterval;
+use InvalidArgumentException;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\CryptKey;
@@ -28,6 +29,8 @@ use LeagueTests\Stubs\StubResponseType;
 use PHPUnit\Framework\TestCase;
 
 use function json_encode;
+use function str_repeat;
+use function strlen;
 use function time;
 
 class RefreshTokenGrantTest extends TestCase
@@ -468,6 +471,46 @@ class RefreshTokenGrantTest extends TestCase
         $this->expectExceptionCode(8);
 
         $grant->respondToAccessTokenRequest($serverRequest, $responseType, new DateInterval('PT5M'));
+    }
+
+    public function testTooLongRefreshTokenIsNotDecrypted(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('foo');
+
+        $clientRepositoryMock = $this->getMockBuilder(ClientRepositoryInterface::class)->getMock();
+        $clientRepositoryMock->method('getClientEntity')->willReturn($client);
+
+        $grant = new class ($this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock()) extends RefreshTokenGrant {
+            /**
+             * @var list<int>
+             */
+            public array $decryptedLengths = [];
+
+            protected function decrypt(string $encryptedData): string
+            {
+                $this->decryptedLengths[] = strlen($encryptedData);
+
+                throw new InvalidArgumentException();
+            }
+        };
+        $grant->setClientRepository($clientRepositoryMock);
+
+        foreach ([2097152, 2097153] as $length) {
+            try {
+                $grant->respondToAccessTokenRequest(
+                    (new ServerRequest())->withParsedBody(['client_id' => 'foo', 'refresh_token' => str_repeat('a', $length)]),
+                    new StubResponseType(),
+                    new DateInterval('PT10M')
+                );
+                self::fail('The request was accepted');
+            } catch (OAuthServerException $e) {
+                self::assertSame('invalid_grant', $e->getErrorType());
+                self::assertSame('Cannot decrypt the refresh token', $e->getHint());
+            }
+        }
+
+        self::assertSame([2097152], $grant->decryptedLengths);
     }
 
     public function testRespondToRequestClientMismatch(): void

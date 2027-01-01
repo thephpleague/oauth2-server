@@ -76,6 +76,12 @@ abstract class AbstractGrant implements GrantTypeInterface
 
     protected const MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS = 10;
 
+    /**
+     * The length of an authorization code or refresh token, which is twice that of its payload. Anyone can send one, and
+     * finding out that it is invalid takes almost half a second of CPU time per megabyte.
+     */
+    protected const MAX_ENCRYPTED_LENGTH = 2097152;
+
     protected ClientRepositoryInterface $clientRepository;
 
     protected AccessTokenRepositoryInterface $accessTokenRepository;

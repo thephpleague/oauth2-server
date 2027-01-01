@@ -27,6 +27,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use function implode;
 use function in_array;
 use function json_decode;
+use function strlen;
 use function time;
 
 /**
@@ -107,6 +108,10 @@ class RefreshTokenGrant extends AbstractGrant
     {
         $encryptedRefreshToken = $this->getRequestParameter('refresh_token', $request)
             ?? throw OAuthServerException::invalidRequest('refresh_token');
+
+        if (strlen($encryptedRefreshToken) > static::MAX_ENCRYPTED_LENGTH) {
+            throw OAuthServerException::invalidRefreshToken('Cannot decrypt the refresh token');
+        }
 
         // Validate refresh token
         try {
