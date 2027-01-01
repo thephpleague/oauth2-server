@@ -64,7 +64,7 @@ class ClientAssertionValidatorTest extends TestCase
         $claimed = $this->repository->claimed;
         self::assertCount(1, $claimed);
         self::assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{43}\z/', array_keys($claimed)[0]);
-        self::assertSame(self::NOW + 60 + 60, $claimed[array_keys($claimed)[0]]->getTimestamp());
+        self::assertSame(self::NOW + 60 + 60 + 60, $claimed[array_keys($claimed)[0]]->getTimestamp());
     }
 
     /**
@@ -297,7 +297,7 @@ class ClientAssertionValidatorTest extends TestCase
         $this->assertAccepted($jwt);
 
         foreach ($this->repository->claimed as $expiresAt) {
-            self::assertSame(self::NOW + 71, $expiresAt->getTimestamp());
+            self::assertSame(self::NOW + 71 + 60, $expiresAt->getTimestamp());
         }
 
         $repository = $this->repository;

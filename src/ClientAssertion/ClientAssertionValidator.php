@@ -70,6 +70,13 @@ final class ClientAssertionValidator
     private const MAX_SIGNATURE_CHECKS = 5;
 
     /**
+     * How many seconds longer than an assertion is accepted its identifier is kept. An assertion can expire between
+     * parse() and authenticate(), and the clock of the storage may be ahead of this one. Without a margin it could be
+     * used again then.
+     */
+    private const STORAGE_MARGIN = 60;
+
+    /**
      * @var list<string>
      */
     private array $algorithms;
@@ -275,7 +282,7 @@ final class ClientAssertionValidator
      *
      * @throws InvalidClientAssertionException
      *
-     * @return DateTimeImmutable When the assertion is no longer accepted
+     * @return DateTimeImmutable Until when the identifier of the assertion has to be kept
      */
     private function checkTime(array $claims): DateTimeImmutable
     {
@@ -303,7 +310,7 @@ final class ClientAssertionValidator
             }
         }
 
-        return (new DateTimeImmutable())->setTimestamp((int) ceil($expiry) + $this->leeway);
+        return (new DateTimeImmutable())->setTimestamp((int) ceil($expiry) + $this->leeway + self::STORAGE_MARGIN);
     }
 
     /**

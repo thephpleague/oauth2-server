@@ -35,8 +35,9 @@ interface ClientAssertionRepositoryInterface
      * @param non-empty-string  $assertionId 43 characters of the base64url alphabet, derived from the client and the
      *                                       `jti` of the assertion. Case is significant, so mind the collation of a
      *                                       database column
-     * @param DateTimeImmutable $expiresAt   From this time on the assertion is rejected because it has expired, and the
-     *                                       identifier may be forgotten. Not before, or the assertion can be used again
+     * @param DateTimeImmutable $expiresAt   From this time on the identifier may be forgotten. Not before, or the
+     *                                       assertion can be used again. This is a minute after the assertion is no longer
+     *                                       accepted, so the clock of the storage must not be ahead by more than that
      *
      * @return bool False if the assertion has been used before
      */

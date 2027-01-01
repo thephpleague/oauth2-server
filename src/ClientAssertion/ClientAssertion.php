@@ -25,7 +25,8 @@ final class ClientAssertion
     /**
      * @param non-empty-string  $clientId
      * @param non-empty-string  $id        The `jti`
-     * @param DateTimeImmutable $expiresAt When the assertion is no longer accepted
+     * @param DateTimeImmutable $expiresAt Until when the identifier has to be kept. The assertion is rejected because it
+     *                                     has expired before that
      */
     public function __construct(
         public readonly string $clientId,
