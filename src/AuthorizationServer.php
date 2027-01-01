@@ -123,7 +123,8 @@ class AuthorizationServer implements EmitterAwareInterface
      * @param DateInterval|null $requestUriTTL How long a request URI can be used to open the authorization page, 5
      *                                         minutes by default. If users have to log in before
      *                                         validateAuthorizationRequest() is called, or if it is called again
-     *                                         afterwards, this includes the time that takes.
+     *                                         afterwards, this includes the time that takes. Requests have to be
+     *                                         completed within another hour.
      *
      * @throws InvalidArgumentException If the lifetime is shorter than a second
      */

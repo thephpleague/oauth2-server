@@ -26,16 +26,18 @@ interface PushedAuthorizationRequestRepositoryInterface extends RepositoryInterf
      * Store a pushed authorization request.
      *
      * @param non-empty-string  $reference The random part of the request URI: 64 lowercase hexadecimal digits
-     * @param DateTimeImmutable $keepUntil Keep the request at least until this time, unless it is claimed. It is later
-     *                                     than the expiry of the request URI, because a user who opened the
-     *                                     authorization page in time may still be logging in or deciding.
+     * @param DateTimeImmutable $keepUntil Keep the request at least until this time, unless it is claimed. It is an hour
+     *                                     later than the expiry of the request URI, because a user who opened the
+     *                                     authorization page in time may still be logging in or deciding. The library
+     *                                     refuses the request after that, so it can be deleted.
      */
     public function persistPushedAuthorizationRequest(string $reference, string $payload, DateTimeImmutable $keepUntil): void;
 
     /**
      * Get the payload of a pushed authorization request, or null if it doesn't exist or was claimed.
      *
-     * This must not use up the request: it is called each time the authorization page is loaded.
+     * This must not use up the request: it is called each time the authorization page is loaded, and before the request
+     * is claimed.
      */
     public function getPushedAuthorizationRequest(string $reference): ?string;
 
@@ -48,7 +50,7 @@ interface PushedAuthorizationRequestRepositoryInterface extends RepositoryInterf
      *     DELETE FROM pushed_authorization_requests WHERE reference = ?
      *
      * It is called when the authorization request is completed, right before the user is sent back to the client. Do not
-     * check the expiry here, see $keepUntil above. If completing the request fails after this, it stays used.
+     * check the expiry here, the library has done that. If completing the request fails after this, it stays used.
      *
      * @return bool False if the request was already claimed or doesn't exist
      */

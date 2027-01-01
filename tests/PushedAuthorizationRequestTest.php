@@ -878,6 +878,36 @@ class PushedAuthorizationRequestTest extends TestCase
         $this->catchError(fn () => $this->complete($server, $replayed), 'invalid_request_uri');
     }
 
+    public function testRequestMustBeCompletedWithinAnHourAfterTheExpiry(): void
+    {
+        $server = $this->createServer();
+        $request = $this->createPushRequest(self::CONFIDENTIAL);
+        $validate = fn (): AuthorizationRequestInterface => $server->validateAuthorizationRequest(
+            $this->createAuthorizeRequest(['client_id' => 'confidential', 'request_uri' => $this->push($server, $request)])
+        );
+
+        $authRequest = $validate();
+        $this->changeStoredPayload(['expires_at' => time() - 3600 + 30]);
+        self::assertSame(302, $this->complete($server, $authRequest)->getStatusCode());
+
+        // The repository did not delete it
+        $authRequest = $validate();
+        $this->changeStoredPayload(['expires_at' => time() - 3600]);
+        $this->catchError(fn () => $this->complete($server, $authRequest), 'invalid_request_uri');
+    }
+
+    public function testMalformedStorageIsFoundOnCompletion(): void
+    {
+        $server = $this->createServer();
+        $authRequest = $server->validateAuthorizationRequest($this->createAuthorizeRequest([
+            'client_id' => 'confidential',
+            'request_uri' => $this->push($server, $this->createPushRequest(self::CONFIDENTIAL)),
+        ]));
+        $this->changeStoredPayload(['expires_at' => null]);
+
+        $this->catchError(fn () => $this->complete($server, $authRequest), 'server_error', 500);
+    }
+
     public function testResolvedRequestStaysSingleUse(): void
     {
         $server = $this->createServer();

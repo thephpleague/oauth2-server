@@ -76,9 +76,9 @@ final class PushedAuthorizationRequestHandler
     private const MAX_PARAMETERS = 200;
 
     /**
-     * How long a user may take to log in and decide, after the request URI has expired.
+     * How many seconds a user may take to log in and decide, after the request URI has expired.
      */
-    private const COMPLETION_PERIOD = 'PT1H';
+    private const COMPLETION_PERIOD = 3600;
 
     /**
      * @throws InvalidArgumentException If the lifetime is shorter than a second
@@ -162,7 +162,7 @@ final class PushedAuthorizationRequestHandler
                 'expires_at' => $expiresAt->getTimestamp(),
                 'query'      => $query,
             ], JSON_THROW_ON_ERROR),
-            $expiresAt->add(new DateInterval(self::COMPLETION_PERIOD))
+            $expiresAt->setTimestamp($expiresAt->getTimestamp() + self::COMPLETION_PERIOD)
         );
 
         $response = $response
@@ -210,23 +210,7 @@ final class PushedAuthorizationRequestHandler
         }
 
         // Other request URIs, such as the https URLs of RFC 9101, are refused and never fetched
-        $reference = is_string($requestUri) ? self::getReference($requestUri) : null;
-        $payload = $reference === null ? null : $this->repository->getPushedAuthorizationRequest($reference);
-
-        if ($payload === null) {
-            throw self::unusableRequestUri();
-        }
-
-        $payload = json_decode($payload, true);
-
-        if (
-            !is_array($payload)
-            || !is_string($payload['client_id'] ?? null)
-            || !is_int($payload['expires_at'] ?? null)
-            || !is_string($payload['query'] ?? null)
-        ) {
-            throw OAuthServerException::serverError('The stored pushed authorization request is malformed');
-        }
+        $payload = $this->getPayload(is_string($requestUri) ? self::getReference($requestUri) : null);
 
         if ($payload['client_id'] !== $clientId || $payload['expires_at'] <= time()) {
             throw self::unusableRequestUri();
@@ -248,15 +232,47 @@ final class PushedAuthorizationRequestHandler
     /**
      * Use up the request URI.
      *
-     * @throws OAuthServerException If it was used before
+     * @throws OAuthServerException If it was used before, or if the user took too long
      */
     public function claimRequestUri(string $requestUri): void
     {
         $reference = self::getReference($requestUri);
 
-        if ($reference === null || !$this->repository->claimPushedAuthorizationRequest($reference)) {
+        // The application may delete expired requests late or not at all
+        if (
+            $reference === null
+            || $this->getPayload($reference)['expires_at'] + self::COMPLETION_PERIOD <= time()
+            || !$this->repository->claimPushedAuthorizationRequest($reference)
+        ) {
             throw self::unusableRequestUri();
         }
+    }
+
+    /**
+     * @return array{client_id: string, expires_at: int, query: string}
+     *
+     * @throws OAuthServerException
+     */
+    private function getPayload(?string $reference): array
+    {
+        $payload = $reference === null ? null : $this->repository->getPushedAuthorizationRequest($reference);
+
+        if ($payload === null) {
+            throw self::unusableRequestUri();
+        }
+
+        $payload = json_decode($payload, true);
+
+        if (
+            !is_array($payload)
+            || !is_string($payload['client_id'] ?? null)
+            || !is_int($payload['expires_at'] ?? null)
+            || !is_string($payload['query'] ?? null)
+        ) {
+            throw OAuthServerException::serverError('The stored pushed authorization request is malformed');
+        }
+
+        return $payload;
     }
 
     /**
