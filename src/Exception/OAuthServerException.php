@@ -266,6 +266,31 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Unsupported response type error.
+     */
+    public static function unsupportedResponseType(): static
+    {
+        $errorMessage = 'The authorization server does not support the requested response type.';
+        $hint = 'Check the `response_type` parameter';
+
+        return new static($errorMessage, 15, 'unsupported_response_type', 400, $hint);
+    }
+
+    /**
+     * Invalid request URI error (RFC 9101, section 7).
+     */
+    public static function invalidRequestUri(?string $hint = null): static
+    {
+        return new static(
+            'The `request_uri` in the authorization request is invalid.',
+            40,
+            'invalid_request_uri',
+            400,
+            $hint
+        );
+    }
+
+    /**
      * Generate a HTTP response.
      */
     public function generateHttpResponse(ResponseInterface $response, bool $useFragment = false, int $jsonOptions = 0): ResponseInterface
@@ -320,6 +345,11 @@ class OAuthServerException extends Exception
             $authScheme = str_starts_with($this->serverRequest->getHeader('Authorization')[0], 'Bearer') ? 'Bearer' : 'Basic';
 
             $headers['WWW-Authenticate'] = $authScheme . ' realm="OAuth"';
+        }
+
+        // Required with this status code, RFC 9110, section 15.5.6
+        if ($this->httpStatusCode === 405) {
+            $headers['Allow'] = 'POST';
         }
 
         return $headers;
