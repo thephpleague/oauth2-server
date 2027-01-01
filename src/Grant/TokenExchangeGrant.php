@@ -53,6 +53,12 @@ use function sprintf;
  * token type, and its policy approves the request. The new token is always an
  * access token, and no refresh token is issued: refreshing would lose the actor
  * and outlive the subject token.
+ *
+ * @phpstan-type Restrictions array{
+ *     expiry: DateTimeImmutable|null,
+ *     actor: Actor|null,
+ *     resources: list<non-empty-string>
+ * }
  */
 class TokenExchangeGrant extends AbstractGrant
 {
@@ -71,9 +77,9 @@ class TokenExchangeGrant extends AbstractGrant
     private int $maxActorChainLength = 5;
 
     /**
-     * What to apply to the access token that is being issued. Null again once that is done
+     * What to apply to the access token that is being issued
      *
-     * @var array{expiry: DateTimeImmutable|null, actor: Actor|null, resources: list<non-empty-string>}|null
+     * @var Restrictions|null
      */
     private ?array $restrictions = null;
 
@@ -178,18 +184,21 @@ class TokenExchangeGrant extends AbstractGrant
         $userIdentifier = $this->resolveUserIdentifier($exchange, $approval);
         $scopes = $this->resolveScopes($exchange, $approval, $scopes);
 
-        $this->restrictions = [
+        $restrictions = [
             'expiry' => $this->resolveExpiry($exchange, $approval),
             'actor' => $this->resolveActor($exchange, $approval),
             'resources' => $this->resolveResourceRestriction($exchange, $approval),
         ];
+        $this->restrictions = $restrictions;
 
         try {
             $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
-            $this->assertRestrictionsApplied();
         } finally {
             $this->restrictions = null;
         }
+
+        // An override of issueAccessToken() may have left something out
+        $this->assertRestrictionsApplied($accessToken, $restrictions);
 
         $this->getEmitter()->emit(new TokenExchangedEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $exchange, $accessToken));
 
@@ -497,6 +506,9 @@ class TokenExchangeGrant extends AbstractGrant
 
     /**
      * {@inheritdoc}
+     *
+     * An override of issueAccessToken() has to call this before it stores the token. Otherwise the client gets an error,
+     * but only after an access token without the restrictions has been stored.
      */
     protected function prepareAccessToken(AccessTokenEntityInterface $accessToken): void
     {
@@ -533,18 +545,36 @@ class TokenExchangeGrant extends AbstractGrant
             $accessToken->setResources($resources);
         }
 
-        $this->restrictions = null;
+        // Before the token is stored
+        $this->assertRestrictionsApplied($accessToken, $this->restrictions);
     }
 
     /**
      * Otherwise the token would outlive the subject token, hide the actor or be valid for every resource.
      *
+     * A value that is not part of this exchange is an error too, because it might belong to another one.
+     *
+     * @param Restrictions $restrictions
+     *
      * @throws OAuthServerException
      */
-    private function assertRestrictionsApplied(): void
+    private function assertRestrictionsApplied(AccessTokenEntityInterface $accessToken, array $restrictions): void
     {
-        if ($this->restrictions !== null) {
-            throw $this->misconfigured('An override of issueAccessToken() must call prepareAccessToken()');
+        ['expiry' => $expiry, 'actor' => $actor, 'resources' => $resources] = $restrictions;
+
+        $issuedActor = $accessToken instanceof DelegatedTokenInterface ? $accessToken->getActor() : null;
+        $issuedResources = $accessToken instanceof ResourceRestrictedTokenInterface ? $accessToken->getResources() : [];
+
+        if (
+            ($expiry !== null && $accessToken->getExpiryDateTime()->getTimestamp() > $expiry->getTimestamp())
+            || $issuedActor?->toClaim() !== $actor?->toClaim()
+            || ($issuedResources === [] && $resources !== [])
+            || array_diff($issuedResources, $resources) !== []
+        ) {
+            throw $this->misconfigured(
+                'The access token does not have the expiry date, actor and resources of this exchange. An'
+                . ' override of issueAccessToken() must call prepareAccessToken(), and nothing else may set them'
+            );
         }
     }
 

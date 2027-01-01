@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `OAuthServerException::invalidTarget()`, which responds with the `invalid_target` error
 - Optional `IssuedTokenTypeAwareInterface` for response types, which the `TokenExchangeGrant` needs for the `issued_token_type` parameter. `BearerTokenResponse` implements it
 
+### Changed
+
+- `AuthorizationServer` runs every token request, and the completion of every authorization request, on a copy of the grant. So requests that one process handles at the same time cannot share the state of a grant
+
 ## [9.5.0] - 2026-11-20
 
 ### Added

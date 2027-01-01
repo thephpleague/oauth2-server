@@ -7,6 +7,7 @@ namespace LeagueTests\Grant;
 use Closure;
 use DateInterval;
 use DateTimeImmutable;
+use Fiber;
 use InvalidArgumentException;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
@@ -25,6 +26,7 @@ use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
+use League\OAuth2\Server\TokenExchange\Actor;
 use League\OAuth2\Server\TokenExchange\IssuedAccessTokenValidator;
 use League\OAuth2\Server\TokenExchange\TokenExchangeApproval;
 use League\OAuth2\Server\TokenExchange\TokenExchangedEvent;
@@ -84,6 +86,13 @@ class TokenExchangeGrantTest extends TestCase
      */
     private array $appendedScopes = [];
 
+    /**
+     * What a custom repository does with a new token
+     *
+     * @var (Closure(ExchangedAccessTokenEntity): void)|null
+     */
+    private ?Closure $changeNewToken = null;
+
     public function setUp(): void
     {
         chmod(__DIR__ . '/../Stubs/public.key', 0600);
@@ -122,6 +131,10 @@ class TokenExchangeGrantTest extends TestCase
 
                 if ($userIdentifier !== null && $userIdentifier !== '') {
                     $token->setUserIdentifier($userIdentifier);
+                }
+
+                if ($this->changeNewToken !== null && $token instanceof ExchangedAccessTokenEntity) {
+                    ($this->changeNewToken)($token);
                 }
 
                 return $token;
@@ -856,6 +869,81 @@ class TokenExchangeGrantTest extends TestCase
 
     // Integration
 
+    public function testConcurrentExchanges(): void
+    {
+        $decide = static fn () => TokenExchangeApproval::delegation();
+        $expiry = ['gateway' => time() + 60, 'frontend' => time() + 120];
+        $request = static fn (string $client) => self::createRequest([
+            'client_id' => $client,
+            'subject_token' => JwtFactory::create(['sub' => 'user of ' . $client, 'exp' => $expiry[$client]]),
+            'resource' => 'https://' . $client . '.example.com',
+        ]);
+
+        // The repository waits for I/O, and the other request runs in the meantime
+        $this->changeNewToken = static function (): void {
+            Fiber::suspend();
+        };
+        $server = $this->createServer($this->createGrant($decide));
+        $fibers = [];
+
+        foreach (['gateway', 'frontend'] as $client) {
+            $fibers[$client] = new Fiber(
+                static fn () => $server->respondToAccessTokenRequest($request($client), new Response())
+            );
+            $fibers[$client]->start();
+        }
+
+        foreach ($fibers as $client => $fiber) {
+            $fiber->resume();
+            $claims = self::getClaims(json_decode((string) $fiber->getReturn()->getBody(), true));
+
+            self::assertSame($client, $claims['aud']);
+            self::assertSame('user of ' . $client, $claims['sub']);
+            self::assertSame(['sub' => $client, 'client_id' => $client], $claims['act']);
+            self::assertSame(['https://' . $client . '.example.com'], $claims['resource']);
+            self::assertSame($expiry[$client], (int) $claims['exp']);
+        }
+
+        // Without the server there are no copies of the grant. It notices that the restrictions are not the right ones.
+        $grant = $this->createGrant($decide);
+        $this->createServer($grant);
+        $fibers = [];
+
+        foreach (['gateway', 'frontend'] as $client) {
+            $fibers[$client] = new Fiber(static fn () => $grant->respondToAccessTokenRequest(
+                $request($client),
+                new BearerTokenResponse(),
+                new DateInterval('PT5M')
+            ));
+            $fibers[$client]->start();
+        }
+
+        foreach ($fibers as $fiber) {
+            try {
+                $fiber->resume();
+                self::fail('The restrictions of the other request were used');
+            } catch (OAuthServerException $exception) {
+                self::assertSame('server_error', $exception->getErrorType());
+            }
+        }
+    }
+
+    public function testValuesThatAreNotPartOfTheExchange(): void
+    {
+        $changes = [
+            static fn (ExchangedAccessTokenEntity $token) => $token->setActor(new Actor(['sub' => 'other'])),
+            static fn (ExchangedAccessTokenEntity $token) => $token->setResources([self::API]),
+        ];
+
+        foreach ($changes as $change) {
+            $this->changeNewToken = $change;
+
+            // Nothing is persisted
+            $exception = $this->assertRefused('server_error', $this->createGrant());
+            self::assertInstanceOf(LogicException::class, $exception->getPrevious());
+        }
+    }
+
     public function testCustomResponseCanReadTheIssuedTokenType(): void
     {
         $responseType = new class () extends BearerTokenResponse {
@@ -915,7 +1003,11 @@ class TokenExchangeGrantTest extends TestCase
     public function testOverrideThatSkipsTheRestrictions(): void
     {
         $repository = $this->createAccessTokenRepository();
-        $grant = new class (new TokenExchangePolicy(static fn () => TokenExchangeApproval::delegation()), $repository) extends TokenExchangeGrant {
+        $approval = TokenExchangeApproval::delegation();
+        $policy = new TokenExchangePolicy(static function () use (&$approval): TokenExchangeApproval {
+            return $approval;
+        });
+        $grant = new class ($policy, $repository) extends TokenExchangeGrant {
             public function __construct(TokenExchangePolicy $policy, private AccessTokenRepositoryInterface $tokens)
             {
                 parent::__construct($policy);
@@ -933,6 +1025,7 @@ class TokenExchangeGrantTest extends TestCase
                 $accessToken = $this->tokens->getNewToken($client, $scopes, $userIdentifier);
                 $accessToken->setIdentifier('custom');
                 $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
+                $accessToken->setPrivateKey($this->privateKey);
 
                 return $accessToken;
             }
@@ -942,8 +1035,20 @@ class TokenExchangeGrantTest extends TestCase
             new IssuedAccessTokenValidator($repository, 'file://' . __DIR__ . '/../Stubs/public.key')
         );
 
-        $exception = $this->assertRefused('server_error', $grant);
+        $approvals = [
+            'actor' => $approval,
+            'expiry' => TokenExchangeApproval::impersonation()->withMaxLifetime(new DateInterval('PT1M')),
+            'resources' => TokenExchangeApproval::impersonation()->withResources([self::API]),
+        ];
 
-        self::assertInstanceOf(LogicException::class, $exception->getPrevious());
+        foreach ($approvals as $approval) {
+            $exception = $this->assertRefused('server_error', $grant);
+
+            self::assertInstanceOf(LogicException::class, $exception->getPrevious());
+        }
+
+        // There is nothing to restrict
+        $approval = TokenExchangeApproval::impersonation();
+        self::assertArrayHasKey('access_token', $this->exchange($grant));
     }
 }
