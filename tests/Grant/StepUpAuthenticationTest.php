@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace LeagueTests\Grant;
 
+use Closure;
 use DateInterval;
 use DateTimeImmutable;
 use Defuse\Crypto\Crypto;
@@ -42,6 +43,9 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 
+use function array_filter;
+use function array_map;
+use function array_reverse;
 use function json_decode;
 use function json_encode;
 use function parse_str;
@@ -710,6 +714,32 @@ class StepUpAuthenticationTest extends TestCase
         }
     }
 
+    /**
+     * Run requests that take turns whenever the repository waits for I/O, however often that is.
+     *
+     * @param array<string, Closure(): string> $requests
+     *
+     * @return array<string, string>
+     */
+    private static function takeTurns(array $requests): array
+    {
+        $fibers = array_map(static fn (Closure $request): Fiber => new Fiber($request), $requests);
+
+        foreach ($fibers as $fiber) {
+            $fiber->start();
+        }
+
+        do {
+            $running = array_filter($fibers, static fn (Fiber $fiber): bool => !$fiber->isTerminated());
+
+            foreach ($running as $fiber) {
+                $fiber->resume();
+            }
+        } while ($running !== []);
+
+        return array_map(static fn (Fiber $fiber) => $fiber->getReturn(), $fibers);
+    }
+
     public function testConcurrentRequests(): void
     {
         $server = $this->server();
@@ -728,27 +758,27 @@ class StepUpAuthenticationTest extends TestCase
         $context = ['acr' => 'mfa', 'auth_time' => 1000];
 
         $cases = [
-            [static fn () => $refresh([]), static fn () => $refresh(['authentication_context' => $context])],
-            [static fn () => $implicit(null), static fn () => $implicit(AuthenticationContext::fromClaims($context))],
+            [
+                'without' => static fn () => $refresh([]),
+                'with' => static fn () => $refresh(['authentication_context' => $context]),
+            ],
+            [
+                'without' => static fn () => $implicit(null),
+                'with' => static fn () => $implicit(AuthenticationContext::fromClaims($context)),
+            ],
         ];
 
-        foreach ($cases as [$withoutContext, $withContext]) {
-            $this->repositoryWaits = true;
-            $other = new Fiber($withoutContext);
-            $user = new Fiber($withContext);
+        foreach ($cases as $requests) {
+            foreach ([$requests, array_reverse($requests)] as $order) {
+                $this->repositoryWaits = true;
+                $tokens = self::takeTurns($order);
+                $this->repositoryWaits = false;
 
-            // The first token is requested to see whether it can carry the context, the second one is issued
-            $other->start();
-            $user->start();
-            $user->resume();
-            $other->resume();
-            $user->resume();
-            $this->repositoryWaits = false;
-
-            self::assertNull($this->useToken($other->getReturn())->getAttribute('oauth_acr'));
-            self::assertNull($this->useToken($other->getReturn())->getAttribute('oauth_auth_time'));
-            self::assertSame('mfa', $this->useToken($user->getReturn())->getAttribute('oauth_acr'));
-            self::assertSame(1000, $this->useToken($user->getReturn())->getAttribute('oauth_auth_time'));
+                self::assertNull($this->useToken($tokens['without'])->getAttribute('oauth_acr'));
+                self::assertNull($this->useToken($tokens['without'])->getAttribute('oauth_auth_time'));
+                self::assertSame('mfa', $this->useToken($tokens['with'])->getAttribute('oauth_acr'));
+                self::assertSame(1000, $this->useToken($tokens['with'])->getAttribute('oauth_auth_time'));
+            }
         }
     }
 
