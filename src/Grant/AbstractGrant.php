@@ -465,13 +465,17 @@ abstract class AbstractGrant implements GrantTypeInterface
      * Issue an access token that is bound to the given RFC 8707 resources.
      * Without resources this is {@see issueAccessToken()}.
      *
+     * An override of issueAccessToken() must call the parent, or set the
+     * resources itself. Otherwise this throws an exception, but only after the
+     * override stored its token and, on refresh, the old tokens were revoked.
+     *
      * @param ScopeEntityInterface[] $scopes
      * @param list<non-empty-string> $resources
      *
      * @throws OAuthServerException
      * @throws UniqueTokenIdentifierConstraintViolationException
-     * @throws LogicException When the access token entity cannot carry the resources. This is checked
-     *                        before the token is persisted.
+     * @throws LogicException When the access token entity cannot carry the resources, which is checked before
+     *                        the token is persisted, or when an override of issueAccessToken() dropped them
      */
     protected function issueResourceRestrictedAccessToken(
         DateInterval $accessTokenTTL,

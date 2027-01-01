@@ -280,6 +280,51 @@ class ResourceIndicatorsTest extends TestCase
         self::assertSame([self::A], $this->resourcesOf($response));
     }
 
+    public function testOverrideOfIssueAccessTokenCannotDropTheResources(): void
+    {
+        $grant = new class () extends ClientCredentialsGrant {
+            /**
+             * @param ScopeEntityInterface[] $scopes
+             */
+            protected function issueAccessToken(
+                DateInterval $accessTokenTTL,
+                ClientEntityInterface $client,
+                ?string $userIdentifier,
+                array $scopes = []
+            ): AccessTokenEntityInterface {
+                return $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
+            }
+        };
+        $server = $this->createServer();
+        $server->enableGrantType($grant);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('must keep the resources');
+
+        $this->requestToken($server, ['grant_type' => 'client_credentials', 'resource' => self::A]);
+    }
+
+    public function testResourcesDoNotStayInTheGrant(): void
+    {
+        $grant = new class () extends ClientCredentialsGrant {
+            /**
+             * @param list<non-empty-string> $resources
+             */
+            public function issue(ClientEntityInterface $client, array $resources): AccessTokenEntityInterface
+            {
+                $this->issueResourceRestrictedAccessToken(new DateInterval('PT1H'), $client, null, [], $resources);
+
+                return $this->issueAccessToken(new DateInterval('PT1H'), $client, null);
+            }
+        };
+        $this->createServer()->enableGrantType($grant);
+
+        $accessToken = $grant->issue(new ClientEntity(), [self::A]);
+
+        self::assertInstanceOf(ResourceRestrictedTokenInterface::class, $accessToken);
+        self::assertSame([], $accessToken->getResources());
+    }
+
     /**
      * Run requests at the same time. Whenever one waits, the next one continues.
      *
@@ -613,6 +658,20 @@ class ResourceIndicatorsTest extends TestCase
         self::assertNull($this->resourcesOf($this->requestToken($server, $this->codeExchange($code))));
     }
 
+    public function testDefaultSetOnRefreshIsStored(): void
+    {
+        $server = $this->createServer();
+        $this->listen($server, static fn (RequestAccessTokenResourcesEvent $event) => $event->setResources([self::A]));
+
+        $response = $this->requestToken($server, [
+            'grant_type'    => 'refresh_token',
+            'refresh_token' => $this->encryptedRefreshToken([]),
+        ]);
+
+        self::assertSame([self::A], $this->resourcesOf($response));
+        self::assertSame([self::A], $this->refreshTokenPayload($response)['resources'] ?? null);
+    }
+
     #[TestWith(['http://[2001:db8::1]:8080/a?b=(c)'])]
     #[TestWith(['urn:example:api'])]
     #[TestWith(['https://api.example.com/%5Bx%5D'])]
@@ -621,6 +680,17 @@ class ResourceIndicatorsTest extends TestCase
         $response = $this->requestToken($this->createServer(), ['grant_type' => 'client_credentials', 'resource' => $resource]);
 
         self::assertSame([$resource], $this->resourcesOf($response));
+    }
+
+    #[TestWith([1])]
+    #[TestWith([1.5])]
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testResourceOfAnotherTypeIsNotIgnored(mixed $resource): void
+    {
+        $this->expectExceptionObject(OAuthServerException::invalidRequest('resource'));
+
+        $this->requestToken($this->createServer(), ['grant_type' => 'client_credentials', 'resource' => $resource]);
     }
 
     public function testSettingResourcesRevertsAnExplicitRemoval(): void
@@ -871,6 +941,27 @@ class ResourceIndicatorsTest extends TestCase
         $this->expectExceptionCode(3);
 
         $this->createServer()->validateAuthorizationRequest($this->authorizationRequest('code', self::A)->withUri($uri));
+    }
+
+    /**
+     * Reading it would take the body away from the application.
+     */
+    public function testBodyThatCannotBeRewoundIsNotRead(): void
+    {
+        $body = $this->createMock(StreamInterface::class);
+        $body->method('isReadable')->willReturn(true);
+        $body->method('isSeekable')->willReturn(false);
+        $body->expects(self::never())->method('read');
+        $body->expects(self::never())->method('getContents');
+        $body->expects(self::never())->method('__toString');
+
+        $request = $this->tokenRequest(['grant_type' => 'client_credentials', 'resource' => self::B])
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody($body);
+
+        $response = $this->createServer()->respondToAccessTokenRequest($request, new Response());
+
+        self::assertSame([self::B], $this->resourcesOf((array) json_decode((string) $response->getBody(), true)));
     }
 
     public function testBodyOfAnotherContentTypeIsNotParsed(): void
