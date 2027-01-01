@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace LeagueTests\Handlers;
 
+use Closure;
 use DateTime;
 use DateTimeImmutable;
 use Laminas\Diactoros\Response;
@@ -209,12 +210,13 @@ class TokenIntrospectionHandlerTest extends TestCase
     }
 
     /**
-     * @param array<non-empty-string, mixed> $claims
+     * @param Closure(int): array<non-empty-string, mixed> $createClaims Called with the current time, because PHPUnit calls
+     *                                                                   data providers long before it runs the test
      */
     #[DataProvider('validityPeriodProvider')]
-    public function testValidityPeriodOfAccessToken(array $claims, bool $expected): void
+    public function testValidityPeriodOfAccessToken(Closure $createClaims, bool $expected): void
     {
-        self::assertSame($expected, $this->introspectClaims($claims)['active']);
+        self::assertSame($expected, $this->introspectClaims($createClaims(time()))['active']);
     }
 
     /**
@@ -227,26 +229,31 @@ class TokenIntrospectionHandlerTest extends TestCase
     }
 
     /**
-     * @return array<string, array{array<non-empty-string, mixed>, bool}>
+     * @return array<string, array{Closure(int): array<non-empty-string, mixed>, bool}>
      */
     public static function validityPeriodProvider(): array
     {
-        $past = time() - 60;
-        $future = time() + 60;
+        $date = static fn (int $timestamp): DateTimeImmutable => new DateTimeImmutable('@' . $timestamp);
 
         return [
-            'no limits' => [[], true],
-            'null' => [['exp' => null, 'nbf' => null], true],
-            'valid timestamps' => [['exp' => $future, 'nbf' => $past], true],
-            'valid numeric strings' => [['exp' => (string) $future, 'nbf' => (string) $past], true],
-            'valid dates' => [['exp' => new DateTimeImmutable('+1 minute'), 'nbf' => new DateTime('-1 minute')], true],
-            'expired timestamp' => [['exp' => $past], false],
-            'expired float' => [['exp' => $past + 0.5], false],
-            'expired numeric string' => [['exp' => (string) $past], false],
-            'expired date' => [['exp' => new DateTimeImmutable('-1 minute')], false],
-            'expired at 0' => [['exp' => 0], false],
-            'future timestamp' => [['exp' => $future + 60, 'nbf' => $future], false],
-            'future date' => [['nbf' => new DateTimeImmutable('+1 minute')], false],
+            'no limits' => [static fn (): array => [], true],
+            'null' => [static fn (): array => ['exp' => null, 'nbf' => null], true],
+            'valid timestamps' => [static fn (int $now): array => ['exp' => $now + 60, 'nbf' => $now - 60], true],
+            'valid numeric strings' => [
+                static fn (int $now): array => ['exp' => (string) ($now + 60), 'nbf' => (string) ($now - 60)],
+                true,
+            ],
+            'valid dates' => [
+                static fn (int $now): array => ['exp' => $date($now + 60), 'nbf' => new DateTime('@' . ($now - 60))],
+                true,
+            ],
+            'expired timestamp' => [static fn (int $now): array => ['exp' => $now - 60], false],
+            'expired float' => [static fn (int $now): array => ['exp' => $now - 59.5], false],
+            'expired numeric string' => [static fn (int $now): array => ['exp' => (string) ($now - 60)], false],
+            'expired date' => [static fn (int $now): array => ['exp' => $date($now - 60)], false],
+            'expired at 0' => [static fn (): array => ['exp' => 0], false],
+            'future timestamp' => [static fn (int $now): array => ['exp' => $now + 120, 'nbf' => $now + 60], false],
+            'future date' => [static fn (int $now): array => ['nbf' => $date($now + 60)], false],
         ];
     }
 
