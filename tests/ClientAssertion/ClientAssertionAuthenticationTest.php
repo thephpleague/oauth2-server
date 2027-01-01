@@ -13,6 +13,7 @@ use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\ClientAssertion\ClientAssertionValidator;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Grant\AbstractGrant;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\ClientCredentialsGrant;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
@@ -27,6 +28,7 @@ use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
 use League\OAuth2\Server\RequestEvent;
+use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\AuthCodeEntity;
 use LeagueTests\Stubs\ClientAssertionClientEntity;
@@ -41,6 +43,7 @@ use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 
 use function array_replace;
@@ -280,6 +283,50 @@ class ClientAssertionAuthenticationTest extends TestCase
         $exception = $this->assertRefused($server, 'client_credentials', $request);
 
         self::assertSame('The client assertion has been used before', $exception->getHint());
+    }
+
+    /**
+     * Grants that existed before client assertions may check the secret themselves.
+     */
+    public function testGrantThatDoesNotCallValidateClientRefusesDowngrades(): void
+    {
+        $server = $this->createServer();
+        $server->enableGrantType(new class () extends AbstractGrant {
+            public function getIdentifier(): string
+            {
+                return 'custom';
+            }
+
+            public function respondToAccessTokenRequest(
+                ServerRequestInterface $request,
+                ResponseTypeInterface $responseType,
+                DateInterval $accessTokenTTL
+            ): ResponseTypeInterface {
+                [$clientId, $clientSecret] = $this->getClientCredentials($request);
+                $client = $this->getClientEntityOrFail($clientId, $request);
+
+                if (!$this->clientRepository->validateClient($clientId, $clientSecret, $this->getIdentifier())) {
+                    throw OAuthServerException::invalidClient($request);
+                }
+
+                $responseType->setAccessToken($this->issueAccessToken($accessTokenTTL, $client, null));
+
+                return $responseType;
+            }
+        });
+
+        $secret = ['client_id' => 'keys', 'client_secret' => 'secret'];
+        $exception = $this->assertRefused($server, 'custom', $secret);
+        self::assertSame(
+            'The client has to authenticate with a client assertion',
+            $exception->getHint()
+        );
+        // The grant does not look at the assertion, so it must not count
+        $this->assertRefused($server, 'custom', $this->withAssertion($secret));
+        $this->assertRefused($server, 'custom', ['client_id' => 'keys']);
+
+        $this->send($server, 'custom', ['client_id' => 'secret', 'client_secret' => 'secret']);
+        self::assertSame(1, $this->issuedTokens);
     }
 
     public function testUnauthorizedGrantTypeDoesNotUseUpAssertion(): void

@@ -19,6 +19,7 @@ use DateTimeImmutable;
 use DomainException;
 use Error;
 use Exception;
+use League\OAuth2\Server\ClientAssertion\ClientAssertion;
 use League\OAuth2\Server\ClientAssertion\ClientAssertionAwareInterface;
 use League\OAuth2\Server\ClientAssertion\ClientAssertionTrait;
 use League\OAuth2\Server\CryptKeyInterface;
@@ -188,6 +189,10 @@ abstract class AbstractGrant implements GrantTypeInterface, ClientAssertionAware
      * getClientEntity might return null. By contrast, this method will
      * always either return a ClientEntityInterface or throw.
      *
+     * In a token request it also refuses a client that has to authenticate
+     * with a client assertion and did not, in case the grant checks the
+     * client secret itself. To get the client, use validateClient().
+     *
      * @throws OAuthServerException
      */
     protected function getClientEntityOrFail(string $clientId, ServerRequestInterface $request): ClientEntityInterface
@@ -201,6 +206,14 @@ abstract class AbstractGrant implements GrantTypeInterface, ClientAssertionAware
 
         if ($this->supportsGrantType($client, $this->getIdentifier()) === false) {
             throw OAuthServerException::unauthorizedClient();
+        }
+
+        // The authorization endpoint only identifies the client
+        if (
+            $request->getAttribute(ClientAssertion::class) instanceof ClientAssertion === false
+            && $this->canRespondToAccessTokenRequest($request)
+        ) {
+            $this->assertNoClientAssertionRequired($client, $request);
         }
 
         return $client;

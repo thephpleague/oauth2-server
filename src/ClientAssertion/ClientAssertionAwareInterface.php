@@ -17,7 +17,8 @@ namespace League\OAuth2\Server\ClientAssertion;
  *
  * An implementation must accept client assertions, must refuse requests with an assertion it cannot verify, and must not
  * let a client with {@see \League\OAuth2\Server\Entities\ClientAssertionEntityInterface::getClientAssertionKeys()}
- * authenticate in any other way. Everything that extends AbstractGrant and calls validateClient() does.
+ * authenticate in any other way. Everything that extends AbstractGrant and calls validateClient() does. A grant that does
+ * not call it, but gets the client of a token request from getClientEntityOrFail(), refuses these clients.
  */
 interface ClientAssertionAwareInterface
 {

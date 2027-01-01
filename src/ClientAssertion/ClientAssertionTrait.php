@@ -89,7 +89,11 @@ trait ClientAssertionTrait
             throw $this->clientAssertionFailed($request, $exception);
         }
 
-        $client = $this->getClientEntityOrFail($assertion->clientId, $request);
+        // The attribute tells that the client is not identified without authentication, clients cannot set it
+        $client = $this->getClientEntityOrFail(
+            $assertion->clientId,
+            $request->withAttribute(ClientAssertion::class, $assertion)
+        );
 
         try {
             $this->clientAssertionValidator->authenticate($assertion, $client);
