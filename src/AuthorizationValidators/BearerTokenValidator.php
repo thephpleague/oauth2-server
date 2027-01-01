@@ -32,6 +32,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 
 use function date_default_timezone_get;
+use function is_string;
 use function preg_replace;
 use function trim;
 
@@ -125,6 +126,13 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
         }
 
         $claims = $token->claims();
+        $clientId = ((array) $claims->get('aud'))[0] ?? null;
+
+        // The audience is reported as the client. Access tokens of this library always have one, other JWTs that were
+        // signed with the same key may not.
+        if (is_string($clientId) === false || $clientId === '') {
+            throw OAuthServerException::accessDenied('Access token has no audience');
+        }
 
         // Check if token has been revoked
         if ($this->accessTokenRepository->isAccessTokenRevoked($claims->get('jti'))) {
@@ -134,7 +142,7 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
         // Return the request with additional attributes
         return $request
             ->withAttribute('oauth_access_token_id', $claims->get('jti'))
-            ->withAttribute('oauth_client_id', $claims->get('aud')[0])
+            ->withAttribute('oauth_client_id', $clientId)
             ->withAttribute('oauth_user_id', $claims->get('sub'))
             ->withAttribute('oauth_scopes', $claims->get('scopes'));
     }

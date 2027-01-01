@@ -18,7 +18,14 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
+use function base64_encode;
+use function file_get_contents;
+use function json_encode;
+use function openssl_sign;
+use function rtrim;
 use function sprintf;
+use function strtr;
+use function time;
 
 class BearerTokenValidatorTest extends TestCase
 {
@@ -205,5 +212,90 @@ class BearerTokenValidatorTest extends TestCase
         $validRequest = $bearerTokenValidator->validateAuthorization($request);
 
         self::assertArrayHasKey('authorization', $validRequest->getHeaders());
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function unusableAudienceProvider(): array
+    {
+        return [
+            'missing'          => [[]],
+            'null'             => [['aud' => null]],
+            'empty list'       => [['aud' => []]],
+            'empty string'     => [['aud' => '']],
+            'empty list entry' => [['aud' => ['', 'client-id']]],
+            'null in a list'   => [['aud' => [null]]],
+            'number'           => [['aud' => 1]],
+            'nested list'      => [['aud' => [['client-id']]]],
+            'object'           => [['aud' => ['id' => 'client-id']]],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $audience
+     */
+    #[DataProvider('unusableAudienceProvider')]
+    public function testBearerTokenValidatorRejectsTokenWithoutUsableAudience(array $audience): void
+    {
+        $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
+        $accessTokenRepository->expects(self::never())->method('isAccessTokenRevoked');
+
+        $validator = new BearerTokenValidator($accessTokenRepository);
+        $validator->setPublicKey(new CryptKey('file://' . __DIR__ . '/../Stubs/public.key'));
+
+        $request = (new ServerRequest())->withHeader('authorization', 'Bearer ' . self::signJwt($audience));
+
+        try {
+            $validator->validateAuthorization($request);
+            self::fail('The token was accepted');
+        } catch (OAuthServerException $e) {
+            self::assertSame('access_denied', $e->getErrorType());
+            self::assertSame(401, $e->getHttpStatusCode());
+        }
+    }
+
+    /**
+     * @return array<string, array{string|string[]}>
+     */
+    public static function usableAudienceProvider(): array
+    {
+        return [
+            'string'        => ['client-id'],
+            'list'          => [['client-id']],
+            'two audiences' => [['client-id', 'https://api.example']],
+        ];
+    }
+
+    /**
+     * @param string|string[] $audience
+     */
+    #[DataProvider('usableAudienceProvider')]
+    public function testBearerTokenValidatorReportsFirstAudienceAsClient(string|array $audience): void
+    {
+        $validator = new BearerTokenValidator($this->createMock(AccessTokenRepositoryInterface::class));
+        $validator->setPublicKey(new CryptKey('file://' . __DIR__ . '/../Stubs/public.key'));
+
+        $request = $validator->validateAuthorization(
+            (new ServerRequest())->withHeader('authorization', 'Bearer ' . self::signJwt(['aud' => $audience]))
+        );
+
+        self::assertSame('client-id', $request->getAttribute('oauth_client_id'));
+    }
+
+    /**
+     * The builder of lcobucci/jwt refuses most of the malformed claims.
+     *
+     * @param array<string, mixed> $claims
+     */
+    private static function signJwt(array $claims): string
+    {
+        $claims += ['jti' => 'token-id', 'sub' => 'user-id', 'scopes' => [], 'exp' => time() + 3600];
+        $encode = static fn (string $data): string => rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+
+        $jwt = $encode('{"alg":"RS256","typ":"JWT"}') . '.' . $encode(json_encode($claims, JSON_THROW_ON_ERROR));
+        openssl_sign($jwt, $signature, (string) file_get_contents(__DIR__ . '/../Stubs/private.key'), OPENSSL_ALGO_SHA256);
+
+        return $jwt . '.' . $encode($signature);
     }
 }

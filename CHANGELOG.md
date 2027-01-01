@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 - Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and a wrong pass phrase no longer makes OpenSSL ask for one on the terminal (Issue #740)
 - `CryptKey` no longer raises a notice for public key files that everybody can read, only if everybody can write them (Issue #1118)
+- `BearerTokenValidator` rejects a JWT without an audience, instead of raising a PHP warning and setting `oauth_client_id` to `null` (Related to issue #857)
 
 ## [9.5.0] - 2026-11-20
 
