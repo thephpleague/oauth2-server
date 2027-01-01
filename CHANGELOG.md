@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in support for client authentication with a signed JWT (`private_key_jwt`, RFC 7523 as updated by RFC 10070): `AuthorizationServer::setClientAssertionValidator()` with a `ClientAssertionValidator`, `ClientAssertionEntityInterface` for the public keys of a client, and `ClientAssertionRepositoryInterface`, which protects assertions against replay (Issue #556)
+
+### Changed
+
+- Requests with a `client_assertion` or `client_assertion_type` parameter that the server cannot use are refused with `invalid_client`. Without a `ClientAssertionValidator` the parameters were ignored before (Issue #556)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added

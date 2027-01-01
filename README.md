@@ -23,6 +23,7 @@ The following RFCs are implemented:
 - [RFC6749 "OAuth 2.0"](https://tools.ietf.org/html/rfc6749)
 - [RFC6750 "The OAuth 2.0 Authorization Framework: Bearer Token Usage"](https://tools.ietf.org/html/rfc6750)
 - [RFC7519 "JSON Web Token (JWT)"](https://tools.ietf.org/html/rfc7519)
+- [RFC7523 "JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants"](https://tools.ietf.org/html/rfc7523), only client authentication (`private_key_jwt`, opt-in), as updated by [RFC10070](https://www.rfc-editor.org/rfc/rfc10070)
 - [RFC7636 "Proof Key for Code Exchange by OAuth Public Clients"](https://tools.ietf.org/html/rfc7636)
 - [RFC8628 "OAuth 2.0 Device Authorization Grant](https://tools.ietf.org/html/rfc8628)
 
