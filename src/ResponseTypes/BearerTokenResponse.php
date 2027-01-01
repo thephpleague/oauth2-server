@@ -15,11 +15,14 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\ResponseTypes;
 
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use SensitiveParameter;
 
+use function array_map;
 use function array_merge;
+use function implode;
 use function json_encode;
 use function time;
 
@@ -52,7 +55,11 @@ class BearerTokenResponse extends AbstractResponseType
             $responseParams['refresh_token'] = $this->encrypt($refreshTokenPayload);
         }
 
-        $responseParams = json_encode(array_merge($this->getExtraParams($this->accessToken), $responseParams));
+        $responseParams = json_encode(array_merge(
+            $this->getScopeParam($this->accessToken),
+            $this->getExtraParams($this->accessToken),
+            $responseParams
+        ));
 
         if ($responseParams === false) {
             throw new LogicException('Error encountered JSON encoding response parameters');
@@ -67,6 +74,25 @@ class BearerTokenResponse extends AbstractResponseType
         $response->getBody()->write($responseParams);
 
         return $response;
+    }
+
+    /**
+     * RFC 6749 section 5.1 requires the scope to be returned when it differs
+     * from the scope the client requested, and allows it otherwise. It is
+     * always returned, so that a client can rely on it.
+     *
+     * @return array{scope?: string}
+     */
+    private function getScopeParam(
+        #[SensitiveParameter]
+        AccessTokenEntityInterface $accessToken
+    ): array {
+        $scopes = array_map(
+            static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(),
+            $accessToken->getScopes()
+        );
+
+        return $scopes === [] ? [] : ['scope' => implode(' ', $scopes)];
     }
 
     /**

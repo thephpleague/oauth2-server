@@ -67,6 +67,45 @@ class BearerResponseTypeTest extends TestCase
         self::assertObjectHasProperty('expires_in', $json);
         self::assertObjectHasProperty('access_token', $json);
         self::assertObjectHasProperty('refresh_token', $json);
+        self::assertSame('basic', $json->scope);
+    }
+
+    public function testGenerateHttpResponseScope(): void
+    {
+        self::assertSame('basic email', $this->generateResponseForScopes(['basic', 'email'])['scope']);
+    }
+
+    public function testGenerateHttpResponseWithoutScopesOmitsScope(): void
+    {
+        self::assertArrayNotHasKey('scope', $this->generateResponseForScopes([]));
+    }
+
+    /**
+     * @param list<non-empty-string> $scopes
+     *
+     * @return array<string, mixed>
+     */
+    private function generateResponseForScopes(array $scopes): array
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('clientName');
+
+        $accessToken = new AccessTokenEntity();
+        $accessToken->setIdentifier('abcdef');
+        $accessToken->setExpiryDateTime((new DateTimeImmutable())->add(new DateInterval('PT1H')));
+        $accessToken->setClient($client);
+        $accessToken->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
+
+        foreach ($scopes as $identifier) {
+            $scope = new ScopeEntity();
+            $scope->setIdentifier($identifier);
+            $accessToken->addScope($scope);
+        }
+
+        $responseType = new BearerTokenResponse();
+        $responseType->setAccessToken($accessToken);
+
+        return json_decode((string) $responseType->generateHttpResponse(new Response())->getBody(), true);
     }
 
     public function testGenerateHttpResponseWithExtraParams(): void
