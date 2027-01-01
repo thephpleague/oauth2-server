@@ -1164,4 +1164,15 @@ class DPoPAuthorizationServerTest extends TestCase
 
         self::assertSame(200, $response->getStatusCode());
     }
+
+    public function testSubclassOfAuthorizationRequestMayHavePropertyOfTheSameName(): void
+    {
+        $authorizationRequest = new class () extends AuthorizationRequest {
+            public int $dpopKeyThumbprint = 1;
+        };
+        $authorizationRequest->setDPoPKeyThumbprint('thumbprint');
+
+        self::assertSame(1, $authorizationRequest->dpopKeyThumbprint);
+        self::assertSame('thumbprint', $authorizationRequest->getDPoPKeyThumbprint());
+    }
 }
