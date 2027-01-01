@@ -233,6 +233,7 @@ abstract class AbstractGrant implements GrantTypeInterface
     protected function getClientCredentials(ServerRequestInterface $request): array
     {
         [$basicAuthUser, $basicAuthPassword] = $this->getBasicAuthCredentials($request);
+        $basicAuthPassword = trim($basicAuthPassword ?? '');
 
         $clientId = $this->getRequestParameter('client_id', $request, $basicAuthUser);
         $authorizationHeader = $request->getHeaderLine('Authorization');
@@ -278,7 +279,7 @@ abstract class AbstractGrant implements GrantTypeInterface
                 );
             }
 
-            $clientSecret = trim($basicAuthPassword);
+            $clientSecret = $basicAuthPassword;
         }
 
         return [$clientId, $clientSecret ?? ''];

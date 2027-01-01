@@ -270,7 +270,7 @@ class ClientAuthenticationTest extends TestCase
         $client = $exception = null;
 
         try {
-            $client = (new ReflectionMethod($grant, 'validateClient'))->invoke($grant, $request);
+            $client = (new ReflectionMethod($grant, 'validateClient'))->getClosure($grant)($request);
         } catch (OAuthServerException $exception) {
             // Checked by the tests
         }
