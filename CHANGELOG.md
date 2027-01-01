@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Support for pushed authorization requests (RFC 9126), enabled with `AuthorizationServer::enablePushedAuthorizationRequests()`
+- `AuthorizationServer::requirePushedAuthorizationRequests()` and `PushedAuthorizationRequestClientInterface` to refuse authorization requests that were not pushed, for all clients or per client
+- `OAuthServerException::invalidRequestUri()` and `OAuthServerException::unsupportedResponseType()`
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
