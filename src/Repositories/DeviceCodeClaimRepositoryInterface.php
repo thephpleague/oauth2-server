@@ -33,6 +33,10 @@ interface DeviceCodeClaimRepositoryInterface
      * called once the tokens have been issued. If issuing them fails the code stays used, and the client has to start a
      * new device authorization request.
      *
+     * persistDeviceCode() must not make a claimed code usable again. It also stores the time of each poll for a pending
+     * code, and the code may be approved and claimed between reading and storing it. So it must not write the revoked
+     * column of an existing code, nor replace a decision of the user with that of an entity without a user.
+     *
      * @return bool False if the code was already used, was revoked or doesn't exist
      */
     public function claimDeviceCode(string $codeId): bool;
