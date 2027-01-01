@@ -16,6 +16,7 @@ use DateInterval;
 use DateTimeImmutable;
 use Exception;
 use InvalidArgumentException;
+use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\CodeChallengeVerifiers\CodeChallengeVerifierInterface;
 use League\OAuth2\Server\CodeChallengeVerifiers\PlainVerifier;
 use League\OAuth2\Server\CodeChallengeVerifiers\S256Verifier;
@@ -137,8 +138,17 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             $this->validateCodeChallenge($authCodePayload, $codeVerifier);
         }
 
+        $authenticationContext = AuthenticationContext::fromClaims((array) $authCodePayload);
+
+        if ($authenticationContext !== null) {
+            $this->assertAuthenticationContextSupport($client, $scopes, $authCodePayload->user_id);
+        }
+
         // Issue and persist new access token
-        $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes);
+        $accessToken = $this->issueWithAuthenticationContext(
+            $authenticationContext,
+            fn () => $this->issueAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes)
+        );
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 
@@ -299,6 +309,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
         }
 
         $authorizationRequest->setScopes($scopes);
+        $this->applyAuthenticationRequirements($authorizationRequest, $request);
 
         $codeChallenge = $this->getQueryStringParameter('code_challenge', $request);
 
@@ -347,6 +358,8 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
      */
     public function completeAuthorizationRequest(AuthorizationRequestInterface $authorizationRequest): ResponseTypeInterface
     {
+        $authenticationContext = $this->getVerifiedAuthenticationContext($authorizationRequest);
+
         if ($authorizationRequest->getUser() instanceof UserEntityInterface === false) {
             throw new LogicException('An instance of UserEntityInterface should be set on the AuthorizationRequest');
         }
@@ -373,6 +386,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
                 'expire_time'           => (new DateTimeImmutable())->add($this->authCodeTTL)->getTimestamp(),
                 'code_challenge'        => $authorizationRequest->getCodeChallenge(),
                 'code_challenge_method' => $authorizationRequest->getCodeChallengeMethod(),
+                ...$authenticationContext?->toClaims() ?? [],
             ];
 
             $jsonPayload = json_encode($payload);

@@ -16,6 +16,7 @@ namespace League\OAuth2\Server\Grant;
 
 use DateInterval;
 use Exception;
+use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenEvent;
@@ -76,6 +77,13 @@ class RefreshTokenGrant extends AbstractGrant
 
         $scopes = $this->scopeRepository->finalizeScopes($scopes, $this->getIdentifier(), $client, $userId);
 
+        // The user has not authenticated again, so the values of the original authentication remain (RFC 9470, section 6.1)
+        $authenticationContext = AuthenticationContext::fromClaims($oldRefreshToken);
+
+        if ($authenticationContext !== null) {
+            $this->assertAuthenticationContextSupport($client, $scopes, $userId);
+        }
+
         // Expire old tokens
         $this->accessTokenRepository->revokeAccessToken($oldRefreshToken['access_token_id']);
         if ($this->revokeRefreshTokens) {
@@ -83,7 +91,10 @@ class RefreshTokenGrant extends AbstractGrant
         }
 
         // Issue and persist new access token
-        $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $userId, $scopes);
+        $accessToken = $this->issueWithAuthenticationContext(
+            $authenticationContext,
+            fn () => $this->issueAccessToken($accessTokenTTL, $client, $userId, $scopes)
+        );
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 

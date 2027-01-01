@@ -12,11 +12,13 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\RequestTypes;
 
+use League\OAuth2\Server\AuthenticationContext;
+use League\OAuth2\Server\AuthenticationRequirements;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Entities\UserEntityInterface;
 
-class AuthorizationRequest implements AuthorizationRequestInterface
+class AuthorizationRequest implements AuthorizationRequestInterface, AuthenticationRequirementsAwareInterface
 {
     /**
      * The grant type identifier
@@ -64,6 +66,16 @@ class AuthorizationRequest implements AuthorizationRequestInterface
      * The code challenge method (if provided)
      */
     protected string $codeChallengeMethod;
+
+    /**
+     * What the client asks of the authentication of the user (if anything)
+     */
+    protected ?AuthenticationRequirements $authenticationRequirements = null;
+
+    /**
+     * How and when the user authenticated (if reported)
+     */
+    protected ?AuthenticationContext $authenticationContext = null;
 
     public function getGrantTypeId(): string
     {
@@ -159,5 +171,37 @@ class AuthorizationRequest implements AuthorizationRequestInterface
     public function setCodeChallengeMethod(string $codeChallengeMethod): void
     {
         $this->codeChallengeMethod = $codeChallengeMethod;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getAuthenticationRequirements(): ?AuthenticationRequirements
+    {
+        return $this->authenticationRequirements;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function setAuthenticationRequirements(?AuthenticationRequirements $requirements): void
+    {
+        $this->authenticationRequirements = $requirements;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getAuthenticationContext(): ?AuthenticationContext
+    {
+        return $this->authenticationContext;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function setAuthenticationContext(?AuthenticationContext $context): void
+    {
+        $this->authenticationContext = $context;
     }
 }

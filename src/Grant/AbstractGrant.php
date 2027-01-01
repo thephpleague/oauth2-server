@@ -14,15 +14,18 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\Grant;
 
+use Closure;
 use DateInterval;
 use DateTimeImmutable;
 use DomainException;
 use Error;
 use Exception;
+use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\CryptTrait;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
+use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\RefreshTokenEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
@@ -85,6 +88,11 @@ abstract class AbstractGrant implements GrantTypeInterface
     protected string $defaultScope;
 
     protected bool $revokeRefreshTokens = true;
+
+    /**
+     * The context for the access token that is being issued, see {@see issueWithAuthenticationContext()}
+     */
+    private ?AuthenticationContext $issuedAuthenticationContext = null;
 
     public function setClientRepository(ClientRepositoryInterface $clientRepository): void
     {
@@ -426,6 +434,11 @@ abstract class AbstractGrant implements GrantTypeInterface
         $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
 
+        if ($this->issuedAuthenticationContext !== null) {
+            $this->requireAuthenticationContextSupport($accessToken)
+                ->setAuthenticationContext($this->issuedAuthenticationContext);
+        }
+
         while ($maxGenerationAttempts-- > 0) {
             $accessToken->setIdentifier($this->generateUniqueIdentifier());
             try {
@@ -441,6 +454,59 @@ abstract class AbstractGrant implements GrantTypeInterface
 
         // This should never be hit. It is here to work around a PHPStan false error
         return $accessToken;
+    }
+
+    /**
+     * Issue an access token that tells how and when the user authenticated
+     * (RFC 9470, section 6).
+     *
+     * issueAccessToken() may be overridden, so it cannot get another parameter.
+     *
+     * @param Closure(): AccessTokenEntityInterface $issue Calls {@see issueAccessToken()}
+     *
+     * @throws LogicException When the access token entity cannot carry the context
+     */
+    protected function issueWithAuthenticationContext(?AuthenticationContext $context, Closure $issue): AccessTokenEntityInterface
+    {
+        $this->issuedAuthenticationContext = $context;
+
+        try {
+            $accessToken = $issue();
+        } finally {
+            $this->issuedAuthenticationContext = null;
+        }
+
+        if (
+            $context !== null
+            && $this->requireAuthenticationContextSupport($accessToken)->getAuthenticationContext()?->toClaims() !== $context->toClaims()
+        ) {
+            throw new LogicException('An override of issueAccessToken() must keep the authentication context');
+        }
+
+        return $accessToken;
+    }
+
+    /**
+     * Find out if the access token entity can carry an authentication context,
+     * before something is done that cannot be undone.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     *
+     * @throws LogicException
+     */
+    protected function assertAuthenticationContextSupport(ClientEntityInterface $client, array $scopes, ?string $userIdentifier): void
+    {
+        $this->requireAuthenticationContextSupport(
+            $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier)
+        );
+    }
+
+    private function requireAuthenticationContextSupport(AccessTokenEntityInterface $accessToken): AuthenticationContextAwareInterface
+    {
+        return $accessToken instanceof AuthenticationContextAwareInterface ? $accessToken : throw new LogicException(
+            'The access token entity must implement ' . AuthenticationContextAwareInterface::class
+            . ' to support RFC 9470 step up authentication.'
+        );
     }
 
     /**
