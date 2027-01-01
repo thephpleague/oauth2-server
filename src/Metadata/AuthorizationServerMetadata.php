@@ -34,6 +34,7 @@ use function array_unique;
 use function array_values;
 use function in_array;
 use function is_array;
+use function is_string;
 use function json_encode;
 use function preg_match;
 use function rtrim;
@@ -249,6 +250,8 @@ final class AuthorizationServerMetadata implements JsonSerializable
     public function setScopesSupported(array $scopes): self
     {
         foreach ($scopes as $scope) {
+            self::assertListValue('scopes_supported', $scope);
+
             // scope-token, RFC 6749 section 3.3
             if (preg_match('/^[\x21\x23-\x5B\x5D-\x7E]+$/D', $scope) !== 1) {
                 throw new InvalidArgumentException('scopes_supported must list one valid scope per element');
@@ -426,6 +429,7 @@ final class AuthorizationServerMetadata implements JsonSerializable
     public function setProtectedResources(array $resources): self
     {
         foreach ($resources as $resource) {
+            self::assertListValue('protected_resources', $resource);
             self::assertEndpoint('protected_resources', $resource);
         }
 
@@ -615,6 +619,8 @@ final class AuthorizationServerMetadata implements JsonSerializable
     private function setAlgorithms(string $name, array $algorithms): self
     {
         foreach ($algorithms as $algorithm) {
+            self::assertListValue($name, $algorithm);
+
             if (strtolower($algorithm) === 'none') {
                 throw new InvalidArgumentException(sprintf('%s must not contain "none"', $name));
             }
@@ -640,10 +646,15 @@ final class AuthorizationServerMetadata implements JsonSerializable
         return $this->set($name, $url);
     }
 
-    private static function assertListValue(string $name, string $value): void
+    /**
+     * The array types are not checked by PHP, so the value can be anything.
+     *
+     * @phpstan-assert non-empty-string $value
+     */
+    private static function assertListValue(string $name, mixed $value): void
     {
-        if ($value === '') {
-            throw new InvalidArgumentException(sprintf('%s must not contain empty values', $name));
+        if (!is_string($value) || $value === '' || preg_match('//u', $value) !== 1) {
+            throw new InvalidArgumentException(sprintf('%s must only contain non-empty UTF-8 strings', $name));
         }
     }
 

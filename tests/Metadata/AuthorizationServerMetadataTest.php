@@ -518,6 +518,32 @@ class AuthorizationServerMetadataTest extends TestCase
         $set($metadata);
     }
 
+    #[DataProvider('listSetters')]
+    public function testListsMustContainStrings(string $setter): void
+    {
+        foreach ([1, null, [], "\xff", ''] as $value) {
+            try {
+                self::createMetadata()->{$setter}([$value]);
+                self::fail('An InvalidArgumentException should be thrown');
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('must only contain non-empty UTF-8 strings', $e->getMessage());
+            }
+        }
+    }
+
+    /**
+     * @return iterable<array{string}>
+     */
+    public static function listSetters(): iterable
+    {
+        yield ['setScopesSupported'];
+        yield ['setResponseTypesSupported'];
+        yield ['setGrantTypesSupported'];
+        yield ['setTokenEndpointAuthSigningAlgValuesSupported'];
+        yield ['setUiLocalesSupported'];
+        yield ['setProtectedResources'];
+    }
+
     /**
      * @return iterable<string, array{Closure(AuthorizationServerMetadata): mixed}>
      */
