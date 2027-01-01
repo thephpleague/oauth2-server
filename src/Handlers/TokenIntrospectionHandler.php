@@ -12,15 +12,18 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\Handlers;
 
+use DateTimeInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\ResponseTypes\IntrospectionResponse;
 use League\OAuth2\Server\ResponseTypes\IntrospectionResponseTypeInterface;
+use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
 use function in_array;
+use function is_numeric;
 use function time;
 
 /**
@@ -35,6 +38,9 @@ use function time;
  * RefreshTokenRepositoryInterface::isRefreshTokenRevoked() for the state of the token, after all other
  * checks have passed. If your implementation of that method has side effects, such as atomically claiming
  * the token for redemption, override isRefreshTokenRevoked() of this handler with a lookup that has none.
+ *
+ * An access token outside its validity period is reported as inactive, whatever the validator accepts. This
+ * relies on the "exp" and "nbf" that the validator returns, and allows no leeway.
  *
  * Failures of the repositories are not caught, so that an outage is not reported as an inactive token.
  */
@@ -134,9 +140,45 @@ class TokenIntrospectionHandler extends AbstractTokenHandler
             return false;
         }
 
-        // The validator has already checked that an access token is active
-        return $tokenType !== 'refresh_token'
-            || ($tokenData['expire_time'] >= time()
-                && $this->isRefreshTokenRevoked($tokenData['refresh_token_id']) === false);
+        if ($tokenType === 'refresh_token') {
+            return $tokenData['expire_time'] >= time()
+                && $this->isRefreshTokenRevoked($tokenData['refresh_token_id']) === false;
+        }
+
+        // The validator has already checked everything else. It may accept a token outside its validity period, as
+        // it has to for the revocation endpoint.
+        return $this->isWithinValidityPeriod($tokenData);
+    }
+
+    /**
+     * Whether the token has not expired and may already be used (RFC 7662, section 4). A claim that the token does
+     * not have sets no limit.
+     *
+     * @param array<non-empty-string, mixed> $tokenData
+     */
+    private function isWithinValidityPeriod(array $tokenData): bool
+    {
+        $now = time();
+        $expiresAt = $this->getTimestamp($tokenData, 'exp');
+        $notBefore = $this->getTimestamp($tokenData, 'nbf');
+
+        return ($expiresAt === null || $expiresAt > $now) && ($notBefore === null || $notBefore <= $now);
+    }
+
+    /**
+     * @param array<non-empty-string, mixed> $tokenData
+     */
+    private function getTimestamp(array $tokenData, string $claim): ?int
+    {
+        $value = $tokenData[$claim] ?? null;
+
+        return match (true) {
+            $value === null => null,
+            $value instanceof DateTimeInterface => $value->getTimestamp(),
+            is_numeric($value) => (int) $value,
+            default => throw new LogicException(
+                'The bearer token validator did not return the "' . $claim . '" of the access token as a date or timestamp'
+            ),
+        };
     }
 }

@@ -40,6 +40,10 @@ abstract class AbstractTokenHandler extends AbstractHandler implements TokenHand
 
     /**
      * Replace the default JWT validator, e.g. to support opaque access tokens.
+     *
+     * The same validator can serve both endpoints. It should accept a token that has expired or is not valid yet,
+     * because the revocation endpoint cannot revoke what the validator rejects. The introspection endpoint checks the
+     * validity period itself, from the "exp" and "nbf" that the validator returns.
      */
     public function setBearerTokenValidator(BearerTokenValidatorInterface $bearerTokenValidator): void
     {
@@ -68,9 +72,9 @@ abstract class AbstractTokenHandler extends AbstractHandler implements TokenHand
     /**
      * Find out what the "token" request parameter is, and return its type and data.
      *
-     * An access token is only returned while it is active. A refresh token is returned as soon as it is
-     * authentic: it may belong to another client, and may be expired or revoked. Callers must check
-     * whatever matters to them.
+     * An access token is returned if the validator accepts it, which may be outside its validity period. A
+     * refresh token is returned as soon as it is authentic: it may be expired or revoked. Both may belong to
+     * another client. Callers must check whatever matters to them.
      *
      * Returns null if the value is not a token of this server. Failures to find out, such as an
      * unavailable database, are thrown, so that they are never mistaken for an invalid token.

@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace LeagueTests\Handlers;
 
+use DateTime;
+use DateTimeImmutable;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
+use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Handlers\TokenIntrospectionHandler;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\ResponseTypes\IntrospectionResponseTypeInterface;
 use LeagueTests\Stubs\ClientEntity;
+use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use function json_decode;
@@ -197,6 +202,113 @@ class TokenIntrospectionHandlerTest extends TestCase
         $result = $handler->respondToRequest($request, $response);
 
         self::assertSame($response, $result);
+    }
+
+    /**
+     * @param array<non-empty-string, mixed> $claims
+     */
+    #[DataProvider('validityPeriodProvider')]
+    public function testValidityPeriodOfAccessToken(array $claims, bool $expected): void
+    {
+        self::assertSame($expected, $this->introspectClaims($claims)['active']);
+    }
+
+    /**
+     * A token must not be accepted on or after "exp", and may be used from "nbf" on (RFC 7519, section 4.1).
+     */
+    public function testLimitsOfTheValidityPeriod(): void
+    {
+        self::assertFalse($this->introspectClaims(['exp' => time()])['active']);
+        self::assertTrue($this->introspectClaims(['nbf' => time()])['active']);
+    }
+
+    /**
+     * @return array<string, array{array<non-empty-string, mixed>, bool}>
+     */
+    public static function validityPeriodProvider(): array
+    {
+        $past = time() - 60;
+        $future = time() + 60;
+
+        return [
+            'no limits' => [[], true],
+            'null' => [['exp' => null, 'nbf' => null], true],
+            'valid timestamps' => [['exp' => $future, 'nbf' => $past], true],
+            'valid numeric strings' => [['exp' => (string) $future, 'nbf' => (string) $past], true],
+            'valid dates' => [['exp' => new DateTimeImmutable('+1 minute'), 'nbf' => new DateTime('-1 minute')], true],
+            'expired timestamp' => [['exp' => $past], false],
+            'expired float' => [['exp' => $past + 0.5], false],
+            'expired numeric string' => [['exp' => (string) $past], false],
+            'expired date' => [['exp' => new DateTimeImmutable('-1 minute')], false],
+            'expired at 0' => [['exp' => 0], false],
+            'future timestamp' => [['exp' => $future + 60, 'nbf' => $future], false],
+            'future date' => [['nbf' => new DateTimeImmutable('+1 minute')], false],
+        ];
+    }
+
+    /**
+     * @param non-empty-string $claim
+     */
+    #[DataProvider('malformedDateProvider')]
+    public function testMalformedDateIsNotIgnored(string $claim, mixed $value): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('did not return the "' . $claim . '"');
+
+        $this->introspectClaims([$claim => $value]);
+    }
+
+    /**
+     * @return array<string, array{non-empty-string, mixed}>
+     */
+    public static function malformedDateProvider(): array
+    {
+        return [
+            'exp as a date string' => ['exp', '2020-01-01 00:00:00'],
+            'nbf as a date string' => ['nbf', '9999-01-01 00:00:00'],
+            'exp as a boolean' => ['exp', false],
+            'nbf as an array' => ['nbf', [1]],
+        ];
+    }
+
+    /**
+     * Introspect a token for which the validator returns the given claims.
+     *
+     * @param array<non-empty-string, mixed> $claims
+     *
+     * @return array<string, mixed>
+     */
+    private function introspectClaims(
+        array $claims,
+        TokenIntrospectionHandler $handler = new TokenIntrospectionHandler()
+    ): array {
+        $client = new ClientEntity();
+        $client->setConfidential();
+        $client->setIdentifier('client1');
+
+        $clientRepository = $this->createMock(ClientRepositoryInterface::class);
+        $clientRepository->method('getClientEntity')->willReturn($client);
+        $clientRepository->method('validateClient')->willReturn(true);
+
+        $validator = $this->createMock(BearerTokenValidatorInterface::class);
+        $validator->method('validateBearerToken')->willReturn($claims + ['jti' => 'access1', 'client_id' => 'client1']);
+
+        $handler->setClientRepository($clientRepository);
+        $handler->setBearerTokenValidator($validator);
+
+        $response = $handler->respondToRequest(
+            (new ServerRequest())->withParsedBody([
+                'client_id' => 'client1',
+                'client_secret' => 'secret1',
+                'token' => 'token1',
+            ]),
+            new Response()
+        );
+
+        $body = json_decode((string) $response->getBody(), true);
+        self::assertIsArray($body);
+
+        return $body;
     }
 
     public function testAudienceOnlyOpensAccessTokens(): void

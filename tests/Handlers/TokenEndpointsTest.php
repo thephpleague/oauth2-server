@@ -4,9 +4,16 @@ declare(strict_types=1);
 
 namespace LeagueTests\Handlers;
 
+use DateInterval;
 use DateTimeImmutable;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
+use Lcobucci\JWT\Encoding\ChainedFormatter;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Signer\Key\InMemory;
+use Lcobucci\JWT\Signer\Rsa\Sha256;
+use Lcobucci\JWT\Token\Builder;
+use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
@@ -344,6 +351,47 @@ class TokenEndpointsTest extends TestCase
         $this->accessTokenRepository->expects(self::once())->method('revokeAccessToken')->with('access1');
 
         $this->revoke('client1', $accessToken);
+    }
+
+    /**
+     * The same validator on both endpoints has to accept such tokens for the revocation.
+     */
+    #[DataProvider('outsideValidityPeriodProvider')]
+    public function testValidatorWithoutValidityPeriod(string $expiry, string $notBefore): void
+    {
+        $validator = new BearerTokenValidator($this->accessTokenRepository, new DateInterval('P100Y'));
+        $introspectionHandler = new TokenIntrospectionHandler();
+        $introspectionHandler->setBearerTokenValidator($validator);
+        $this->server->setTokenIntrospectionHandler($introspectionHandler);
+        $revocationHandler = new TokenRevocationHandler();
+        $revocationHandler->setBearerTokenValidator($validator);
+        $this->server->setTokenRevocationHandler($revocationHandler);
+
+        $accessToken = Builder::new(new JoseEncoder(), ChainedFormatter::default())
+            ->permittedFor('client1')
+            ->identifiedBy('access1')
+            ->canOnlyBeUsedAfter(new DateTimeImmutable($notBefore))
+            ->expiresAt(new DateTimeImmutable($expiry))
+            ->withClaim('scopes', [])
+            ->getToken(new Sha256(), InMemory::file(__DIR__ . '/../Stubs/private.key'))
+            ->toString();
+
+        self::assertSame(['active' => false], $this->introspect('client1', $accessToken));
+
+        $this->accessTokenRepository->expects(self::once())->method('revokeAccessToken')->with('access1');
+
+        $this->revoke('client1', $accessToken);
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function outsideValidityPeriodProvider(): array
+    {
+        return [
+            'expired' => ['-1 second', '-1 hour'],
+            'not valid yet' => ['+2 hours', '+1 hour'],
+        ];
     }
 
     public function testRevokeRepositoryFailureCanBeRetried(): void

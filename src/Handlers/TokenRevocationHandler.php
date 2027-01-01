@@ -66,7 +66,7 @@ class TokenRevocationHandler extends AbstractTokenHandler
      * The validity period is not enforced, by means of a leeway that exceeds any. A resource server may have a
      * leeway or a clock that differs from ours, and would still accept a token that looks expired or not yet
      * valid here. The client would be told that it is revoked. A validator set with setBearerTokenValidator()
-     * should tolerate such tokens too.
+     * should accept such tokens too. This does not affect introspection, which checks the validity period itself.
      */
     protected function createBearerTokenValidator(): BearerTokenValidatorInterface
     {
