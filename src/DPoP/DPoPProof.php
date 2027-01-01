@@ -22,7 +22,8 @@ final class DPoPProof
     /**
      * @param non-empty-string      $id            Identifies the proof for {@see DPoPProofValidator::claim()}
      * @param non-empty-string      $keyThumbprint The SHA-256 JWK thumbprint (`jkt`) of the key that signed the proof
-     * @param DateTimeImmutable     $expiresAt     From when on the proof is rejected because of its age
+     * @param DateTimeImmutable     $expiresAt     Until when the identifier has to be kept. The proof is rejected because
+     *                                             of its age before that
      * @param non-empty-string|null $nonce         The nonce, if the server requires one
      */
     public function __construct(

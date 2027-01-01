@@ -225,10 +225,11 @@ class DPoPProofValidatorTest extends TestCase
             $request = self::createRequest(self::createProof(['iat' => $issuedAt]));
             $expiresAt = $this->createValidator()->validate($request)->expiresAt->getTimestamp();
 
-            self::assertGreaterThan($issuedAt + 300, $expiresAt);
+            // A minute for a proof that expires between check() and claim(), and for the clock of the storage
+            self::assertGreaterThanOrEqual($issuedAt + 300 + 60, $expiresAt);
 
             try {
-                $this->createValidator(now: $expiresAt)->check($request);
+                $this->createValidator(now: $expiresAt - 60)->check($request);
                 self::fail('The proof was accepted after it has been forgotten');
             } catch (OAuthServerException $exception) {
                 self::assertSame('The DPoP proof is too old', $exception->getHint());

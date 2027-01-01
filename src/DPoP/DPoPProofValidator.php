@@ -63,6 +63,12 @@ final class DPoPProofValidator
     private const MAX_JSON_DEPTH = 16;
 
     private ?string $publicBaseUri = null;
+    /**
+     * How many seconds longer than a proof is accepted its identifier is kept. A proof can expire between check() and
+     * claim(), and the clock of the storage may be ahead of this one. Without a margin it could be used again then.
+     */
+    private const STORAGE_MARGIN = 60;
+
 
     /**
      * @var list<string>
@@ -322,7 +328,7 @@ final class DPoPProofValidator
     /**
      * @throws InvalidArgumentException
      *
-     * @return DateTimeImmutable When the proof is too old
+     * @return DateTimeImmutable Until when the identifier of the proof has to be kept
      */
     private function checkAge(mixed $issuedAt): DateTimeImmutable
     {
@@ -342,7 +348,7 @@ final class DPoPProofValidator
         }
 
         // The last second in which the proof is accepted has to be over
-        return (new DateTimeImmutable())->setTimestamp((int) ceil($issuedAt) + $this->maxAge + 1);
+        return (new DateTimeImmutable())->setTimestamp((int) ceil($issuedAt) + $this->maxAge + 1 + self::STORAGE_MARGIN);
     }
 
     /**

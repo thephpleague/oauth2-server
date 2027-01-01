@@ -34,8 +34,9 @@ interface DPoPProofRepositoryInterface
      *
      * @param non-empty-string  $proofId   43 characters of the base64url alphabet, derived from the key and the `jti` of
      *                                     the proof. Case is significant, so mind the collation of a database column
-     * @param DateTimeImmutable $expiresAt From this time on the proof is rejected because of its age, and the identifier
-     *                                     may be forgotten. Not before, or the proof can be used again
+     * @param DateTimeImmutable $expiresAt From this time on the identifier may be forgotten. Not before, or the proof can
+     *                                     be used again. This is a minute after the proof gets too old, so the clock of
+     *                                     the storage must not be ahead by more than that
      *
      * @return bool False if the proof has been used before
      */
