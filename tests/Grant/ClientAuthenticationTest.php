@@ -28,6 +28,7 @@ use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 
 use function base64_encode;
+use function in_array;
 
 class ClientAuthenticationTest extends TestCase
 {
@@ -49,6 +50,7 @@ class ClientAuthenticationTest extends TestCase
             'Basic, empty client_id'               => [self::basic('confidential', 'secret'), ['client_id' => ''], 'confidential'],
             // RFC 6749, section 2.3.1: the user name is form-encoded
             'Basic, encoded user name, client_id'  => [self::basic('a%40b+c', 'secret'), ['client_id' => 'a@b c'], 'a@b c'],
+            'Basic, blanks around the password'    => [self::basic('confidential', ' secret '), [], 'confidential'],
             'Basic, percent sign, client_id'       => [self::basic('a%40b', 'secret'), ['client_id' => 'a%40b'], 'a%40b'],
             // Authorization is not about the client here, e.g. it was added by a gateway
             'other scheme, secret in the body'     => ['Bearer token', self::BODY_CREDENTIALS, 'confidential'],
@@ -70,7 +72,7 @@ class ClientAuthenticationTest extends TestCase
     }
 
     /**
-     * @return array<string, array{?string, mixed, ?string}>
+     * @return array<string, array{string|string[]|null, mixed, ?string}>
      */
     public static function failedProvider(): array
     {
@@ -101,14 +103,23 @@ class ClientAuthenticationTest extends TestCase
             'Basic without a colon, body'          => ['Basic ' . base64_encode('other'), self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
             'Basic, sloppy base64, body'           => ['Basic ' . base64_encode('other:secret') . '!', self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
             'Basic, two headers in one, body'      => [self::basic('other', 'a') . ', ' . self::basic('other', 'b'), self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic without credentials, body'      => ['Basic', self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic and a blank, body'              => ['Basic ', self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic and a tab, body'                => ["Basic\t" . base64_encode('other:secret'), self::BODY_CREDENTIALS, 'Basic realm="OAuth"'],
+            'Basic in the second header, body'     => [['Bearer token', self::basic('other', 'secret')], self::BODY_CREDENTIALS, 'Bearer realm="OAuth"'],
+            'Basic after another scheme, body'     => ['Bearer token, ' . self::basic('other', 'secret'), self::BODY_CREDENTIALS, 'Bearer realm="OAuth"'],
+            'two Basic headers'                    => [[self::basic('confidential', 'secret'), self::basic('other', 'secret')], [], 'Basic realm="OAuth"'],
             'Basic, no colon, public client_id'    => ['basic ' . base64_encode('other'), ['client_id' => 'public'], 'Basic realm="OAuth"'],
             'unsupported scheme, no client_id'     => ['Bearer token', [], 'Bearer realm="OAuth"'],
             'unsupported scheme, no client secret' => ['Bearer token', ['client_id' => 'confidential'], 'Bearer realm="OAuth"'],
         ];
     }
 
+    /**
+     * @param string|string[]|null $header
+     */
     #[DataProvider('failedProvider')]
-    public function testFailed(?string $header, mixed $body, ?string $expectedChallenge): void
+    public function testFailed(string|array|null $header, mixed $body, ?string $expectedChallenge): void
     {
         [$client, $exception, $events] = $this->authenticate($header, $body);
 
@@ -143,6 +154,8 @@ class ClientAuthenticationTest extends TestCase
             'two clients, public one in header'  => [self::basic('public', ''), ['client_id' => 'confidential'], $twoClients],
             'two clients, upper and lower case'  => [self::basic('Confidential', 'secret'), ['client_id' => 'confidential'], $twoClients],
             'two clients, encoded in the body'   => [self::basic('a@b', 'secret'), ['client_id' => 'a%40b'], $twoClients],
+            // "a+b" is a client, and the encoded name of the client "a b"
+            'two clients, ambiguous user name'   => [self::basic('a+b', 'secret'), ['client_id' => 'a b'], $twoClients],
             'nothing'                     => [null, [], 'Check the `client_id` parameter'],
             'no parsed body'              => [null, null, 'Check the `client_id` parameter'],
             'empty header'                => ['', [], 'Check the `client_id` parameter'],
@@ -210,7 +223,7 @@ class ClientAuthenticationTest extends TestCase
     {
         $clientRepository = $this->createMock(ClientRepositoryInterface::class);
         $clientRepository->method('getClientEntity')->willReturnCallback(static function (string $identifier): ?ClientEntity {
-            if ($identifier === '' || $identifier === 'unknown') {
+            if (in_array($identifier, ['', 'unknown', 'a%40b+c'], true)) {
                 return null;
             }
 
@@ -223,17 +236,20 @@ class ClientAuthenticationTest extends TestCase
 
             return $client;
         });
+        // Lets in a client without a secret, so that the tests notice if the grant leaves this check to the repository
         $clientRepository->method('validateClient')->willReturnCallback(
-            static fn (string $identifier, ?string $secret): bool => $secret === 'secret'
+            static fn (string $identifier, ?string $secret): bool => in_array($secret, ['secret', '', null], true)
         );
 
         return $clientRepository;
     }
 
     /**
+     * @param string|string[]|null $header
+     *
      * @return array{?ClientEntityInterface, ?OAuthServerException, int} Client, error, number of failure events
      */
-    private function authenticate(?string $header, mixed $body): array
+    private function authenticate(string|array|null $header, mixed $body): array
     {
         $request = (new ServerRequest())->withParsedBody($body);
 
