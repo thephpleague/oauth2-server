@@ -138,7 +138,7 @@ class AuthCodeGrantSecurityTest extends TestCase
             'Authorization code was issued without a code challenge',
             fn () => $this->redeem($grant, $this->createTokenRequest([], ['code_verifier' => null]))
         );
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
     }
 
     public function testPlainIsAcceptedByDefault(): void
@@ -246,7 +246,7 @@ class AuthCodeGrantSecurityTest extends TestCase
 
         $this->redeem($grant, $this->createTokenRequest(self::pkcePayload()));
 
-        self::assertSame(1, $repository->claims);
+        self::assertSame(['code-id'], $repository->claims);
         self::assertTrue($repository->isAuthCodeRevoked('code-id'));
         self::assertCount(1, $this->accessTokens);
         self::assertSame([], $this->reusedEvents);
@@ -263,7 +263,7 @@ class AuthCodeGrantSecurityTest extends TestCase
             fn () => $this->redeemConcurrently($grant, $this->createTokenRequest(self::pkcePayload()))
         );
 
-        self::assertSame(2, $repository->claims);
+        self::assertSame(['code-id', 'code-id'], $repository->claims);
         self::assertCount(1, $this->accessTokens);
         self::assertCount(1, $refreshTokenRepository->persisted);
         self::assertCount(1, $this->reusedEvents);
@@ -295,7 +295,7 @@ class AuthCodeGrantSecurityTest extends TestCase
 
         $this->assertRejected(fn () => $this->redeem($grant, $this->createTokenRequest($payload, $parameters)));
 
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
         self::assertSame([], $repository->revoked);
         self::assertSame([], $this->accessTokens);
         self::assertSame([], $this->reusedEvents);
@@ -348,7 +348,7 @@ class AuthCodeGrantSecurityTest extends TestCase
             $this->createTokenRequest(self::pkcePayload(), ['client_secret' => 'wrong'])
         ));
 
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
         self::assertSame([], $this->reusedEvents);
     }
 
@@ -362,7 +362,7 @@ class AuthCodeGrantSecurityTest extends TestCase
             $this->createTokenRequest(['scopes' => ['unknown']] + self::pkcePayload())
         ));
 
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
     }
 
     public function testReplayReportsIdentifiers(): void

@@ -10,11 +10,14 @@ use function in_array;
 
 class ClaimingAuthCodeRepository extends InMemoryAuthCodeRepository implements AuthCodeClaimRepositoryInterface
 {
-    public int $claims = 0;
+    /**
+     * @var list<string>
+     */
+    public array $claims = [];
 
     public function claimAuthCode(string $codeId): bool
     {
-        $this->claims++;
+        $this->claims[] = $codeId;
 
         if (in_array($codeId, $this->revoked, true)) {
             return false;

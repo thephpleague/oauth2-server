@@ -10,11 +10,14 @@ use function in_array;
 
 class ClaimingRefreshTokenRepository extends InMemoryRefreshTokenRepository implements RefreshTokenClaimRepositoryInterface
 {
-    public int $claims = 0;
+    /**
+     * @var list<string>
+     */
+    public array $claims = [];
 
     public function claimRefreshToken(string $tokenId): bool
     {
-        $this->claims++;
+        $this->claims[] = $tokenId;
 
         if (in_array($tokenId, $this->revoked, true)) {
             return false;

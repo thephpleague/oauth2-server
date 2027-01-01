@@ -76,7 +76,7 @@ class RefreshTokenGrantSecurityTest extends TestCase
 
         $this->refresh($this->createGrant($repository), $this->createTokenRequest());
 
-        self::assertSame(1, $repository->claims);
+        self::assertSame(['refresh-id'], $repository->claims);
         self::assertTrue($repository->isRefreshTokenRevoked('refresh-id'));
         self::assertCount(1, $repository->persisted);
         self::assertCount(1, $this->accessTokens);
@@ -91,7 +91,7 @@ class RefreshTokenGrantSecurityTest extends TestCase
 
         $this->assertRevoked(fn () => $this->refreshConcurrently($grant, $this->createTokenRequest()));
 
-        self::assertSame(2, $repository->claims);
+        self::assertSame(['refresh-id', 'refresh-id'], $repository->claims);
         self::assertCount(1, $this->accessTokens);
         self::assertCount(1, $repository->persisted);
         self::assertSame(['access-id'], $this->revokedAccessTokens);
@@ -122,7 +122,7 @@ class RefreshTokenGrantSecurityTest extends TestCase
         $this->refresh($grant, $this->createTokenRequest());
         $this->refresh($grant, $this->createTokenRequest());
 
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
         self::assertSame([], $repository->revoked);
         self::assertCount(2, $this->accessTokens);
         self::assertSame([], $this->reusedEvents);
@@ -140,7 +140,7 @@ class RefreshTokenGrantSecurityTest extends TestCase
 
         $this->assertRejected(fn () => $this->refresh($grant, $this->createTokenRequest($payload, $parameters)));
 
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
         self::assertSame([], $repository->revoked);
         self::assertSame([], $this->revokedAccessTokens);
         self::assertSame([], $this->accessTokens);
