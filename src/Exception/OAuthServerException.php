@@ -347,11 +347,6 @@ class OAuthServerException extends Exception
             $headers['WWW-Authenticate'] = $authScheme . ' realm="OAuth"';
         }
 
-        // Required with this status code, RFC 9110, section 15.5.6
-        if ($this->httpStatusCode === 405) {
-            $headers['Allow'] = 'POST';
-        }
-
         return $headers;
     }
 

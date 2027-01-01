@@ -563,6 +563,13 @@ class PushedAuthorizationRequestTest extends TestCase
         self::assertSame('POST', $exception->generateHttpResponse(new Response())->getHeaderLine('Allow'));
     }
 
+    public function testOtherExceptionsWithStatus405AreUnchanged(): void
+    {
+        $exception = new OAuthServerException('The request method must be GET.', 99, 'invalid_request', 405);
+
+        self::assertFalse($exception->generateHttpResponse(new Response())->hasHeader('Allow'));
+    }
+
     /**
      * @return array<array{string}>
      */
