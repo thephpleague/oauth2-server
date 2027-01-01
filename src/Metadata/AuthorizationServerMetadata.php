@@ -22,6 +22,8 @@ use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
 use League\OAuth2\Server\Grant\PasswordGrant;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
+use League\Uri\Exceptions\SyntaxError;
+use League\Uri\Uri;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
 
@@ -32,7 +34,6 @@ use function array_values;
 use function in_array;
 use function is_array;
 use function json_encode;
-use function parse_url;
 use function preg_match;
 use function rtrim;
 use function sprintf;
@@ -663,14 +664,21 @@ final class AuthorizationServerMetadata implements JsonSerializable
     private static function assertUrl(string $name, string $url, array $schemes): void
     {
         // Only the characters of RFC 3986, so no whitespace, control characters or backslashes
-        $parts = preg_match('/^[A-Za-z0-9._~:\/?#\[\]@!$&\'()*+,;=%-]+$/D', $url) === 1 ? parse_url($url) : false;
+        if (preg_match('/^(?:[A-Za-z0-9._~:\/?#\[\]@!$&\'()*+,;=-]|%[0-9A-Fa-f]{2})+$/D', $url) !== 1) {
+            throw new InvalidArgumentException(sprintf('%s must be a valid URL', $name));
+        }
+
+        try {
+            $uri = Uri::new($url);
+        } catch (SyntaxError $exception) {
+            throw new InvalidArgumentException(sprintf('%s must be a valid URL', $name), 0, $exception);
+        }
 
         if (
-            $parts === false
-            || !in_array(strtolower($parts['scheme'] ?? ''), $schemes, true)
-            || ($parts['host'] ?? '') === ''
-            || isset($parts['user'])
-            || isset($parts['pass'])
+            !in_array($uri->getScheme(), $schemes, true)
+            || in_array($uri->getHost(), [null, ''], true)
+            || $uri->getUserInfo() !== null
+            || $uri->getPort() > 65535
         ) {
             throw new InvalidArgumentException(
                 sprintf('%s must be an absolute %s URL without user information', $name, $schemes[0])

@@ -437,6 +437,12 @@ class AuthorizationServerMetadataTest extends TestCase
         yield 'line break' => ["https://as.example\r\n"];
         yield 'trailing newline' => ["https://as.example\n"];
         yield 'backslash' => ['https://as.example\\tenant'];
+        yield 'invalid percent-encoding' => ['https://as.example/%zz'];
+        yield 'incomplete percent-encoding' => ['https://as.example/%'];
+        yield 'unclosed IPv6 address' => ['https://[::1'];
+        yield 'invalid IPv6 address' => ['https://[zz]'];
+        yield 'brackets in the host' => ['https://a[b]c'];
+        yield 'port out of range' => ['https://as.example:65536'];
     }
 
     #[DataProvider('wellKnownUrls')]
@@ -459,6 +465,7 @@ class AuthorizationServerMetadataTest extends TestCase
         yield ['https://as.example/tenant1/', 'https://as.example' . $base . '/tenant1'];
         yield ['https://as.example:8443/a/b', 'https://as.example:8443' . $base . '/a/b'];
         yield ['https://[2001:db8::1]:8443/a', 'https://[2001:db8::1]:8443' . $base . '/a'];
+        yield ['HTTPS://AS.example:65535/%C3%A9', 'HTTPS://AS.example:65535' . $base . '/%C3%A9'];
     }
 
     public function testGetWellKnownUrlWithSuffix(): void
