@@ -18,6 +18,9 @@ namespace League\OAuth2\Server\Entities;
  * if a subject token has the `may_act` claim, because the new token must have
  * the same one.
  *
+ * Set it in an override of AbstractGrant::prepareAccessToken() of the grant that
+ * issues the token. It is kept when the token is refreshed.
+ *
  * With AccessTokenTrait, the value is added to the token as the `may_act` claim.
  * An entity with its own toString() method must add it itself.
  */

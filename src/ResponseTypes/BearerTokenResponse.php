@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\ResponseTypes;
 
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
@@ -23,6 +24,8 @@ use SensitiveParameter;
 use function array_map;
 use function array_merge;
 use function implode;
+use function is_array;
+use function json_decode;
 use function json_encode;
 use function time;
 
@@ -65,6 +68,7 @@ class BearerTokenResponse extends AbstractResponseType implements IssuedTokenTyp
                     'scopes'           => $this->accessToken->getScopes(),
                     'user_id'          => $this->accessToken->getUserIdentifier(),
                     'expire_time'      => $this->refreshToken->getExpiryDateTime()->getTimestamp(),
+                    ...$this->getRefreshTokenMayAct(),
             ]);
 
             if ($refreshTokenPayload === false) {
@@ -102,6 +106,40 @@ class BearerTokenResponse extends AbstractResponseType implements IssuedTokenTyp
         $response->getBody()->write($responseParams);
 
         return $response;
+    }
+
+    /**
+     * The member of the refresh token that holds the `may_act` claim of the access token, so that the next access token
+     * gets it too (RFC 8693, section 4.4). A subclass that builds its own refresh token payload must add it. Otherwise a
+     * LogicException is thrown, because parties that the claim does not name could exchange the next access token.
+     *
+     * @return array{may_act?: array<array-key, mixed>}
+     */
+    protected function getRefreshTokenMayAct(): array
+    {
+        $mayAct = $this->accessToken instanceof MayActTokenInterface ? $this->accessToken->getMayAct() : null;
+
+        return $mayAct === null ? [] : ['may_act' => $mayAct];
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * @throws LogicException Also if this is a refresh token that lost the `may_act` claim
+     */
+    protected function encrypt(string $unencryptedData): string
+    {
+        if ($this->getRefreshTokenMayAct() !== []) {
+            $payload = json_decode($unencryptedData, true);
+
+            if (is_array($payload) && isset($payload['refresh_token_id']) && !isset($payload['may_act'])) {
+                throw new LogicException(
+                    'The refresh token must keep the `may_act` claim. Add getRefreshTokenMayAct() to its payload'
+                );
+            }
+        }
+
+        return parent::encrypt($unencryptedData);
     }
 
     /**
