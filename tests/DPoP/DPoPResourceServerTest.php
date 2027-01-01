@@ -8,7 +8,11 @@ use DateInterval;
 use DateTimeImmutable;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
+use Lcobucci\JWT\Configuration;
+use Lcobucci\JWT\Signer\Key\InMemory;
+use Lcobucci\JWT\Signer\Rsa\Sha256;
 use League\OAuth2\Server\AuthorizationValidators\AuthorizationValidatorInterface;
+use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\DPoP\DPoPChallenge;
 use League\OAuth2\Server\DPoP\DPoPProofValidator;
@@ -411,7 +415,12 @@ class DPoPResourceServerTest extends TestCase
 
         // Confirmation, accepted with the DPoP scheme, accepted with another scheme
         yield 'none' => [null, false, true];
-        yield 'other method' => [['x5t#S256' => 'a'], false, true];
+        yield 'other method' => [['x5t#S256' => 'a'], false, false];
+        yield 'bound in two ways' => [['jkt' => $thumbprint, 'x5t#S256' => 'a'], false, false];
+        yield 'other method, as an object' => [(object) ['x5t#S256' => 'a'], false, false];
+        yield 'list' => [['a'], false, false];
+        yield 'string' => ['a', false, false];
+        yield 'false' => [false, false, false];
         yield 'bound' => [['jkt' => $thumbprint], true, false];
         yield 'bound, as an object' => [(object) ['jkt' => $thumbprint], true, false];
         yield 'empty object' => [new stdClass(), false, true];
@@ -528,6 +537,87 @@ class DPoPResourceServerTest extends TestCase
         foreach (['DPoP', 'Bearer'] as $scheme) {
             $request = $this->createBoundRequest($this->createToken($this->key), scheme: $scheme);
             $this->assertRejected($server, $request, 'access_denied', null, status: 403);
+        }
+    }
+
+    public function testErrorsThatAreNotAboutCredentialsGetNoChallenge(): void
+    {
+        $request = self::createRequest('Bearer ' . $this->createToken(null));
+
+        foreach (
+            [
+                [new OAuthServerException('Not allowed', 1, 'insufficient_scope', 403), 403],
+                [OAuthServerException::serverError('Database'), 500],
+                [new OAuthServerException('Log in', 1, 'login', 401, null, 'https://login.example.com'), 401],
+            ] as [$exception, $status]
+        ) {
+            $this->assertRejected($this->createServerThatThrows($exception), $request, $exception->getErrorType(), null, status: $status);
+        }
+    }
+
+    public function testOtherConfirmationMethods(): void
+    {
+        $certificate = ['x5t#S256' => 'a'];
+        $unproven = self::createRequest(null);
+        $proven = $unproven->withAttribute(DPoPTokenBinding::class, new DPoPTokenBinding('b'));
+
+        DPoPTokenBinding::check($unproven, $certificate, ['x5t#S256']);
+        DPoPTokenBinding::check($proven, [...$certificate, 'jkt' => 'b'], ['x5t#S256']);
+
+        // The application only takes care of the certificate
+        foreach ([[$unproven, [...$certificate, 'jkt' => 'b']], [$proven, $certificate], [$unproven, ['kid' => 'c']]] as [$request, $confirmation]) {
+            try {
+                DPoPTokenBinding::check($request, $confirmation, ['x5t#S256']);
+                self::fail('The token was accepted');
+            } catch (OAuthServerException $exception) {
+                self::assertSame('access_denied', $exception->getErrorType());
+            }
+        }
+    }
+
+    public function testBearerTokenValidatorRejectsOtherConfirmationMethods(): void
+    {
+        $configuration = Configuration::forAsymmetricSigner(
+            new Sha256(),
+            InMemory::file(__DIR__ . '/../Stubs/private.key'),
+            InMemory::file(__DIR__ . '/../Stubs/public.key')
+        );
+        $token = $configuration->builder()
+            ->identifiedBy('token')
+            ->permittedFor('client')
+            ->relatedTo('user')
+            ->withClaim('scopes', [])
+            ->withClaim('cnf', ['x5t#S256' => 'a'])
+            ->getToken($configuration->signer(), $configuration->signingKey())
+            ->toString();
+        $request = self::createRequest('Bearer ' . $token);
+
+        $this->assertRejected($this->createServer(false), $request, 'access_denied', null, 'not supported');
+        $this->assertRejected($this->createServer(), $request, 'access_denied', self::CHALLENGE, 'not supported');
+
+        $validator = new BearerTokenValidator($this->createMock(AccessTokenRepositoryInterface::class));
+        $validator->setOtherConfirmationMethods(['x5t#S256']);
+
+        foreach ([true, false] as $enabled) {
+            $validated = $this->createServer($enabled, validator: $validator)->validateAuthenticatedRequest($request);
+            self::assertSame('token', $validated->getAttribute('oauth_access_token_id'));
+        }
+    }
+
+    public function testStaleAttributeIsRemoved(): void
+    {
+        $request = self::createRequest('Bearer ' . $this->createToken(null))->withAttribute('oauth_dpop_jkt', 'stale');
+        $customValidator = new class () implements AuthorizationValidatorInterface {
+            public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
+            {
+                DPoPTokenBinding::check($request, null);
+
+                return $request;
+            }
+        };
+
+        foreach ([$this->createServer(), $this->createServer(false), $this->createServer(validator: $customValidator)] as $server) {
+            self::assertArrayNotHasKey('oauth_dpop_jkt', $server->validateAuthenticatedRequest($request)->getAttributes());
         }
     }
 }

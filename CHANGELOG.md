@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Changed
 
-- `BearerTokenValidator` rejects access tokens with a `cnf.jkt` claim, unless they are sent with a DPoP proof to a resource server that has DPoP enabled
+- `BearerTokenValidator` rejects access tokens with a `cnf` claim. Those with `cnf.jkt` are accepted with a DPoP proof by a resource server that has DPoP enabled. For other members, such as `x5t#S256`, the application has to state with `BearerTokenValidator::setOtherConfirmationMethods()` that it checks them
 
 ## [9.5.0] - 2026-11-20
 

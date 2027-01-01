@@ -54,6 +54,7 @@ final class DPoPTokenValidator implements AuthorizationValidatorInterface
      */
     public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
     {
+        $request = $request->withoutAttribute('oauth_dpop_jkt');
         $credentials = $request->getHeader('authorization');
 
         if (count($credentials) > 1) {

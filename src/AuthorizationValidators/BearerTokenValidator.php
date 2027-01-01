@@ -44,6 +44,11 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
 
     private Configuration $jwtConfiguration;
 
+    /**
+     * @var list<string>
+     */
+    private array $otherConfirmationMethods = [];
+
     public function __construct(private AccessTokenRepositoryInterface $accessTokenRepository, private ?DateInterval $jwtValidAtDateLeeway = null)
     {
     }
@@ -56,6 +61,18 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
         $this->publicKey = $key;
 
         $this->initJwtConfiguration();
+    }
+
+    /**
+     * Accept tokens that are bound to something other than a DPoP key. By default they are rejected, because nobody
+     * would notice if the application did not check the binding.
+     *
+     * @param list<string> $methods The members of the `cnf` claim that the application checks itself, such as `x5t#S256`
+     *                              for mutual TLS (RFC 8705)
+     */
+    public function setOtherConfirmationMethods(array $methods): void
+    {
+        $this->otherConfirmationMethods = $methods;
     }
 
     /**
@@ -133,10 +150,11 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
         }
 
         // A token that is bound to a key must not be usable as a Bearer token, whether DPoP is enabled or not
-        DPoPTokenBinding::check($request, $claims->get('cnf'));
+        DPoPTokenBinding::check($request, $claims->get('cnf'), $this->otherConfirmationMethods);
 
-        // Return the request with additional attributes
+        // Return the request with additional attributes. Only DPoPTokenValidator may say that there was a proof
         return $request
+            ->withoutAttribute('oauth_dpop_jkt')
             ->withAttribute('oauth_access_token_id', $claims->get('jti'))
             ->withAttribute('oauth_client_id', $claims->get('aud')[0])
             ->withAttribute('oauth_user_id', $claims->get('sub'))

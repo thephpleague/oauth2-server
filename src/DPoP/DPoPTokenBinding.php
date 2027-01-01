@@ -17,7 +17,9 @@ use LogicException;
 use Psr\Http\Message\ServerRequestInterface;
 use stdClass;
 
+use function array_diff;
 use function array_key_exists;
+use function array_keys;
 use function hash_equals;
 use function is_array;
 use function is_string;
@@ -48,14 +50,17 @@ final class DPoPTokenBinding
      * @param ServerRequestInterface $request      The request passed to AuthorizationValidatorInterface
      * @param mixed                  $confirmation The `cnf` claim of the JWT, or the `cnf` member of the introspection
      *                                             response. Null if there is none
+     * @param list<string>           $otherMethods The members of `cnf` that the caller checks itself, for example
+     *                                             `x5t#S256` for mutual TLS. Any other member means that the token is
+     *                                             bound to something that nobody checks, so it is rejected
      *
      * @throws OAuthServerException
      */
-    public static function check(ServerRequestInterface $request, mixed $confirmation): void
+    public static function check(ServerRequestInterface $request, mixed $confirmation, array $otherMethods = []): void
     {
         $binding = $request->getAttribute(self::class);
 
-        ($binding instanceof self ? $binding : new self(null))->verify($confirmation);
+        ($binding instanceof self ? $binding : new self(null))->verify($confirmation, $otherMethods);
     }
 
     /**
@@ -70,13 +75,20 @@ final class DPoPTokenBinding
         }
     }
 
-    private function verify(mixed $confirmation): void
+    /**
+     * @param list<string> $otherMethods
+     *
+     * @throws OAuthServerException
+     */
+    private function verify(mixed $confirmation, array $otherMethods): void
     {
-        if ($confirmation instanceof stdClass) {
-            $confirmation = (array) $confirmation;
+        $confirmation = $confirmation instanceof stdClass ? (array) $confirmation : $confirmation ?? [];
+
+        if (!is_array($confirmation) || array_diff(array_keys($confirmation), ['jkt', ...$otherMethods]) !== []) {
+            throw OAuthServerException::accessDenied('Access token is bound in a way that is not supported');
         }
 
-        if (!is_array($confirmation) || !array_key_exists('jkt', $confirmation)) {
+        if (!array_key_exists('jkt', $confirmation)) {
             if ($this->provenKeyThumbprint !== null) {
                 throw OAuthServerException::accessDenied('Access token is not bound to a DPoP key');
             }
