@@ -266,6 +266,25 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Invalid token error, for a resource server that was given an access token
+     * that is malformed, expired, revoked or otherwise invalid.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc6750#section-3.1
+     */
+    public static function invalidToken(?string $hint = null, ?Throwable $previous = null): static
+    {
+        return new static(
+            'The access token is invalid.',
+            19,
+            'invalid_token',
+            401,
+            $hint,
+            null,
+            $previous
+        );
+    }
+
+    /**
      * Generate a HTTP response.
      */
     public function generateHttpResponse(ResponseInterface $response, bool $useFragment = false, int $jsonOptions = 0): ResponseInterface
@@ -320,6 +339,12 @@ class OAuthServerException extends Exception
             $authScheme = str_starts_with($this->serverRequest->getHeader('Authorization')[0], 'Bearer') ? 'Bearer' : 'Basic';
 
             $headers['WWW-Authenticate'] = $authScheme . ' realm="OAuth"';
+        }
+
+        // RFC 6750, section 3: a resource server that rejects an access token
+        // MUST include the "WWW-Authenticate" response header field.
+        if ($this->errorType === 'invalid_token') {
+            $headers['WWW-Authenticate'] = 'Bearer realm="OAuth", error="invalid_token"';
         }
 
         return $headers;

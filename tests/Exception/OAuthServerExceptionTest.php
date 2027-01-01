@@ -143,6 +143,24 @@ class OAuthServerExceptionTest extends TestCase
         self::assertSame('https://example.com/error', $exceptionWithRedirect->getRedirectUri());
     }
 
+    public function testInvalidTokenSetsBearerAuthenticateHeader(): void
+    {
+        $exception = OAuthServerException::invalidToken('hint');
+        $response = $exception->generateHttpResponse(new Response());
+
+        self::assertSame(19, $exception->getCode());
+        self::assertSame('invalid_token', $exception->getErrorType());
+        self::assertSame(401, $response->getStatusCode());
+        self::assertSame('Bearer realm="OAuth", error="invalid_token"', $response->getHeaderLine('WWW-Authenticate'));
+    }
+
+    public function testAccessDeniedOmitsAuthenticateHeader(): void
+    {
+        $response = OAuthServerException::accessDenied()->generateHttpResponse(new Response());
+
+        self::assertFalse($response->hasHeader('WWW-Authenticate'));
+    }
+
     public function testInvalidCredentialsIsInvalidGrant(): void
     {
         $exception = OAuthServerException::invalidCredentials();
