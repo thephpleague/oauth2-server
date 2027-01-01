@@ -30,8 +30,18 @@ use function time;
 
 class ImplicitGrant extends AbstractAuthorizeGrant
 {
+    /**
+     * @param string $queryDelimiter Deprecated, will be removed in the next major version. RFC 6749, section 4.2.2
+     *                               requires the fragment, and only "#" is accepted.
+     *
+     * @throws LogicException
+     */
     public function __construct(private DateInterval $accessTokenTTL, private string $queryDelimiter = '#')
     {
+        if ($queryDelimiter !== '#') {
+            // In the query string, access tokens would end up in the logs of servers and in Referer headers
+            throw new LogicException('The Implicit Grant must return access tokens in the fragment of the redirect URI');
+        }
     }
 
     /**

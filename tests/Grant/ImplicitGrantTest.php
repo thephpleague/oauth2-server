@@ -25,6 +25,7 @@ use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\StubResponseType;
 use LeagueTests\Stubs\UserEntity;
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -44,6 +45,36 @@ class ImplicitGrantTest extends TestCase
     {
         $grant = new ImplicitGrant(new DateInterval('PT10M'));
         self::assertEquals('implicit', $grant->getIdentifier());
+    }
+
+    public function testFragmentDelimiter(): void
+    {
+        $grant = new ImplicitGrant(new DateInterval('PT10M'), '#');
+
+        self::assertSame('https://foo/bar#a=b', $grant->makeRedirectUri('https://foo/bar', ['a' => 'b'], '#'));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function otherDelimiterProvider(): array
+    {
+        return [
+            'query string'           => ['?'],
+            'empty'                  => [''],
+            'query and fragment'     => ['?#'],
+            'fragment with a prefix' => ['#?'],
+            'space'                  => ['# '],
+        ];
+    }
+
+    #[DataProvider('otherDelimiterProvider')]
+    public function testOnlyFragmentDelimiterIsAccepted(string $delimiter): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('The Implicit Grant must return access tokens in the fragment of the redirect URI');
+
+        new ImplicitGrant(new DateInterval('PT10M'), $delimiter);
     }
 
     public function testCanRespondToAccessTokenRequest(): void
