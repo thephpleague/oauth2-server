@@ -2651,6 +2651,11 @@ class AuthCodeGrantTest extends TestCase
         yield 'non-ASCII' => ['https://api.example.com/é'];
         yield 'broken percent-encoding' => ['https://api.example.com/%zz'];
         yield 'missing host' => ['https://'];
+        yield 'bracket in the path' => ['https://api.example.com/[x]'];
+        yield 'bracket in the query' => ['https://api.example.com/?a=[1]'];
+        yield 'bracket in the host' => ['https://api[x].example.com/'];
+        yield 'bracket in a URN' => ['urn:example:[x]'];
+        yield 'too long' => ['https://api.example.com/' . str_repeat('a', 8000)];
     }
 
     #[DataProvider('provideInvalidResources')]

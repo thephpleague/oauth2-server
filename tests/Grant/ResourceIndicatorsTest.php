@@ -613,6 +613,16 @@ class ResourceIndicatorsTest extends TestCase
         self::assertNull($this->resourcesOf($this->requestToken($server, $this->codeExchange($code))));
     }
 
+    #[TestWith(['http://[2001:db8::1]:8080/a?b=(c)'])]
+    #[TestWith(['urn:example:api'])]
+    #[TestWith(['https://api.example.com/%5Bx%5D'])]
+    public function testValidResources(string $resource): void
+    {
+        $response = $this->requestToken($this->createServer(), ['grant_type' => 'client_credentials', 'resource' => $resource]);
+
+        self::assertSame([$resource], $this->resourcesOf($response));
+    }
+
     public function testSettingResourcesRevertsAnExplicitRemoval(): void
     {
         $server = $this->createServer();

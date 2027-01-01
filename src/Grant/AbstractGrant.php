@@ -88,6 +88,8 @@ abstract class AbstractGrant implements GrantTypeInterface
      */
     protected const MAX_RESOURCE_INDICATORS = 50;
 
+    protected const MAX_RESOURCE_INDICATOR_LENGTH = 8000;
+
     /**
      * The size of the query or body that repeated parameters are read from. Splitting needs many times as much memory.
      */
@@ -571,12 +573,23 @@ abstract class AbstractGrant implements GrantTypeInterface
             );
         }
 
+        if (strlen($value) > static::MAX_RESOURCE_INDICATOR_LENGTH) {
+            throw OAuthServerException::invalidTarget('Resource indicator is too long', $redirectUri);
+        }
+
         if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $value) !== 1) {
             throw OAuthServerException::invalidTarget('Resource indicator must be an absolute URI', $redirectUri);
         }
 
-        // League\Uri percent-encodes characters that are not allowed in a URI instead of rejecting them
-        if (preg_match('/^(?:[a-z0-9\-._~:\/?\[\]@!$&\'()*+,;=]|%[0-9a-f]{2})+$/iD', $value) !== 1) {
+        // League\Uri percent-encodes characters that are not allowed in a URI instead of rejecting them. Brackets are
+        // only allowed around an IP address in the authority, which League\Uri checks.
+        if (
+            preg_match(
+                '/^[a-z0-9+.-]++:(?:\/\/(?:[a-z0-9\-._~:\[\]@!$&\'()*+,;=]|%[0-9a-f]{2})*+)?+'
+                . '(?:[a-z0-9\-._~:\/?@!$&\'()*+,;=]|%[0-9a-f]{2})*+$/iD',
+                $value
+            ) !== 1
+        ) {
             throw OAuthServerException::invalidTarget('Resource indicator must be a valid URI', $redirectUri);
         }
 
