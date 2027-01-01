@@ -70,12 +70,12 @@ class AuthorizationRequest implements AuthorizationRequestInterface, Authenticat
     /**
      * What the client asks of the authentication of the user (if anything)
      */
-    protected ?AuthenticationRequirements $authenticationRequirements = null;
+    private ?AuthenticationRequirements $authenticationRequirements = null;
 
     /**
      * How and when the user authenticated (if reported)
      */
-    protected ?AuthenticationContext $authenticationContext = null;
+    private ?AuthenticationContext $authenticationContext = null;
 
     public function getGrantTypeId(): string
     {

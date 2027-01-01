@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\AuthenticationRequirements;
+use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -84,5 +85,23 @@ class AuthenticationRequirementsTest extends TestCase
             'both, only the acr' => [['a'], 60, 'a', 1, false],
             'both, only the age' => [['a'], 60, 'b', 1000, false],
         ];
+    }
+
+    public function testSubclassOfAuthorizationRequestMayHavePropertiesOfTheSameName(): void
+    {
+        $authorizationRequest = new class () extends AuthorizationRequest {
+            public string $authenticationRequirements = 'own';
+
+            public string $authenticationContext = 'own';
+        };
+        $requirements = new AuthenticationRequirements(['mfa']);
+        $context = new AuthenticationContext('mfa');
+        $authorizationRequest->setAuthenticationRequirements($requirements);
+        $authorizationRequest->setAuthenticationContext($context);
+
+        self::assertSame('own', $authorizationRequest->authenticationRequirements);
+        self::assertSame('own', $authorizationRequest->authenticationContext);
+        self::assertSame($requirements, $authorizationRequest->getAuthenticationRequirements());
+        self::assertSame($context, $authorizationRequest->getAuthenticationContext());
     }
 }
