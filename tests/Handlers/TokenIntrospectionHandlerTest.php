@@ -9,9 +9,13 @@ use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Handlers\TokenIntrospectionHandler;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
+use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\ResponseTypes\IntrospectionResponseTypeInterface;
 use LeagueTests\Stubs\ClientEntity;
 use PHPUnit\Framework\TestCase;
+
+use function json_decode;
+use function time;
 
 class TokenIntrospectionHandlerTest extends TestCase
 {
@@ -38,12 +42,12 @@ class TokenIntrospectionHandlerTest extends TestCase
             'token' => 'token1',
         ]);
 
-        $handler = $this->getMockBuilder(TokenIntrospectionHandler::class)->onlyMethods(['validateToken'])->getMock();
+        $handler = $this->getMockBuilder(TokenIntrospectionHandler::class)->onlyMethods(['resolveToken'])->getMock();
         $handler->setClientRepository($clientRepository);
         $handler->expects(self::once())
-            ->method('validateToken')
-            ->with($request, $client)
-            ->willReturn(['type' => 'access_token', 'data' => ['jti' => 'access1']]);
+            ->method('resolveToken')
+            ->with($request)
+            ->willReturn(['type' => 'access_token', 'data' => ['jti' => 'access1', 'client_id' => 'client1']]);
 
         $response = $handler->respondToRequest($request, new Response());
         $response->getBody()->rewind();
@@ -52,6 +56,7 @@ class TokenIntrospectionHandlerTest extends TestCase
         self::assertSame('application/json; charset=UTF-8', $response->getHeaderLine('Content-Type'));
         self::assertSame([
             'active' => true,
+            'client_id' => 'client1',
             'token_type' => 'Bearer',
             'jti' => 'access1',
         ], json_decode($response->getBody()->getContents(), true));
@@ -80,12 +85,23 @@ class TokenIntrospectionHandlerTest extends TestCase
             'token' => 'token1',
         ]);
 
-        $handler = $this->getMockBuilder(TokenIntrospectionHandler::class)->onlyMethods(['validateToken'])->getMock();
+        $refreshTokenRepository = $this->createMock(RefreshTokenRepositoryInterface::class);
+        $refreshTokenRepository->expects(self::once())
+            ->method('isRefreshTokenRevoked')
+            ->with('refresh1')
+            ->willReturn(false);
+
+        $handler = $this->getMockBuilder(TokenIntrospectionHandler::class)->onlyMethods(['resolveToken'])->getMock();
         $handler->setClientRepository($clientRepository);
+        $handler->setRefreshTokenRepository($refreshTokenRepository);
         $handler->expects(self::once())
-            ->method('validateToken')
-            ->with($request, $client)
-            ->willReturn(['type' => 'refresh_token', 'data' => ['refresh_token_id' => 'refresh1']]);
+            ->method('resolveToken')
+            ->with($request)
+            ->willReturn(['type' => 'refresh_token', 'data' => [
+                'client_id' => 'client1',
+                'refresh_token_id' => 'refresh1',
+                'expire_time' => $expireTime = time() + 1000,
+            ]]);
 
         $response = $handler->respondToRequest($request, new Response());
         $response->getBody()->rewind();
@@ -94,6 +110,8 @@ class TokenIntrospectionHandlerTest extends TestCase
         self::assertSame('application/json; charset=UTF-8', $response->getHeaderLine('Content-Type'));
         self::assertSame([
             'active' => true,
+            'client_id' => 'client1',
+            'exp' => $expireTime,
             'jti' => 'refresh1',
         ], json_decode($response->getBody()->getContents(), true));
     }
@@ -122,11 +140,11 @@ class TokenIntrospectionHandlerTest extends TestCase
         ]);
 
         $handler = $this->getMockBuilder(TokenIntrospectionHandler::class)
-            ->onlyMethods(['validateToken'])->getMock();
+            ->onlyMethods(['resolveToken'])->getMock();
         $handler->setClientRepository($clientRepository);
         $handler->expects(self::once())
-            ->method('validateToken')
-            ->with($request, $client)
+            ->method('resolveToken')
+            ->with($request)
             ->willReturn(null);
 
         $response = $handler->respondToRequest($request, new Response());
@@ -165,20 +183,32 @@ class TokenIntrospectionHandlerTest extends TestCase
         $responseType = $this->createMock(IntrospectionResponseTypeInterface::class);
         $responseType->expects(self::once())->method('setActive')->with(true);
         $responseType->expects(self::once())->method('setTokenType')->with('foo');
-        $responseType->expects(self::once())->method('setTokenData')->with(['bar' => 'baz']);
+        $responseType->expects(self::once())->method('setTokenData')->with(['client_id' => 'client1', 'bar' => 'baz']);
         $responseType->expects(self::once())->method('generateHttpResponse')->with($response)->willReturnArgument(0);
 
-        $handler = $this->getMockBuilder(TokenIntrospectionHandler::class)->onlyMethods(['validateToken'])->getMock();
+        $handler = $this->getMockBuilder(TokenIntrospectionHandler::class)->onlyMethods(['resolveToken'])->getMock();
         $handler->setClientRepository($clientRepository);
         $handler->setResponseType($responseType);
         $handler->expects(self::once())
-            ->method('validateToken')
-            ->with($request, $client)
-            ->willReturn(['type' => 'foo', 'data' => ['bar' => 'baz']]);
+            ->method('resolveToken')
+            ->with($request)
+            ->willReturn(['type' => 'foo', 'data' => ['client_id' => 'client1', 'bar' => 'baz']]);
 
         $result = $handler->respondToRequest($request, $response);
 
         self::assertSame($response, $result);
+    }
+
+    public function testAudienceOnlyOpensAccessTokens(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('api1');
+
+        $tokenData = ['client_id' => 'client1', 'aud' => ['api1']];
+        $handler = new TokenIntrospectionHandler();
+
+        self::assertTrue((fn () => $this->mayIntrospect($client, 'access_token', $tokenData))->call($handler));
+        self::assertFalse((fn () => $this->mayIntrospect($client, 'refresh_token', $tokenData))->call($handler));
     }
 
     public function testRespondToRequestInvalidClientCredentials(): void

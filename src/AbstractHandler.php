@@ -1,10 +1,17 @@
 <?php
 
+/**
+ * @author      Alex Bilbie <hello@alexbilbie.com>
+ * @copyright   Copyright (c) Alex Bilbie
+ * @license     http://mit-license.org/
+ *
+ * @link        https://github.com/thephpleague/oauth2-server
+ */
+
 declare(strict_types=1);
 
 namespace League\OAuth2\Server;
 
-use Exception;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
@@ -14,14 +21,22 @@ use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use SensitiveParameter;
 
+use function array_key_exists;
 use function base64_decode;
 use function explode;
+use function is_array;
+use function is_scalar;
 use function json_decode;
+use function str_contains;
+use function stripos;
 use function substr;
-use function time;
 use function trim;
 
+/**
+ * Client authentication and request parsing shared by the grants and the token handlers.
+ */
 abstract class AbstractHandler implements EmitterAwareInterface
 {
     use EmitterAwarePolyfill;
@@ -245,36 +260,32 @@ abstract class AbstractHandler implements EmitterAwareInterface
     }
 
     /**
-     * Validate the given encrypted refresh token.
+     * Decode a decrypted refresh token payload and check that it has every key
+     * of a refresh token. Authorization codes are encrypted with the same key,
+     * so a payload that decrypts is not necessarily a refresh token.
+     *
+     * @return array<array-key, mixed>
      *
      * @throws OAuthServerException
-     *
-     * @return array<non-empty-string, mixed>
      */
-    protected function validateEncryptedRefreshToken(
-        ServerRequestInterface $request,
-        string $encryptedRefreshToken,
-        string $clientId
+    protected function decodeRefreshTokenPayload(
+        #[SensitiveParameter]
+        string $payload
     ): array {
-        try {
-            $refreshToken = $this->decrypt($encryptedRefreshToken);
-        } catch (Exception $e) {
-            throw OAuthServerException::invalidRefreshToken('Cannot decrypt the refresh token', $e);
-        }
+        $refreshTokenData = json_decode($payload, true);
 
-        $refreshTokenData = json_decode($refreshToken, true);
-
-        if ($refreshTokenData['client_id'] !== $clientId) {
-            $this->getEmitter()->emit(new RequestEvent(RequestEvent::REFRESH_TOKEN_CLIENT_FAILED, $request));
-            throw OAuthServerException::invalidRefreshToken('Token is not linked to client');
-        }
-
-        if ($refreshTokenData['expire_time'] < time()) {
-            throw OAuthServerException::invalidRefreshToken('Token has expired');
-        }
-
-        if ($this->refreshTokenRepository->isRefreshTokenRevoked($refreshTokenData['refresh_token_id']) === true) {
-            throw OAuthServerException::invalidRefreshToken('Token has been revoked');
+        if (
+            !is_array($refreshTokenData)
+            || !isset(
+                $refreshTokenData['client_id'],
+                $refreshTokenData['refresh_token_id'],
+                $refreshTokenData['access_token_id'],
+                $refreshTokenData['scopes'],
+                $refreshTokenData['expire_time']
+            )
+            || !array_key_exists('user_id', $refreshTokenData)
+        ) {
+            throw OAuthServerException::invalidRefreshToken('Refresh token malformed');
         }
 
         return $refreshTokenData;

@@ -1,5 +1,13 @@
 <?php
 
+/**
+ * @author      Hafez Divandari <hafezdivandari@gmail.com>
+ * @copyright   Copyright (c) Alex Bilbie
+ * @license     http://mit-license.org/
+ *
+ * @link        https://github.com/thephpleague/oauth2-server
+ */
+
 declare(strict_types=1);
 
 namespace League\OAuth2\Server;
@@ -7,6 +15,7 @@ namespace League\OAuth2\Server;
 use Defuse\Crypto\Key;
 use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Handlers\TokenHandlerInterface;
 use League\OAuth2\Server\Handlers\TokenIntrospectionHandler;
 use League\OAuth2\Server\Handlers\TokenRevocationHandler;
@@ -17,6 +26,12 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
 
+/**
+ * Serves the token revocation (RFC 7009) and token introspection (RFC 7662) endpoints.
+ *
+ * Clients authenticate as they do at the token endpoint, except that no grant type is involved:
+ * ClientRepositoryInterface::validateClient() is called with null as the grant type.
+ */
 class TokenServer implements EmitterAwareInterface
 {
     use EmitterAwarePolyfill;
@@ -54,32 +69,31 @@ class TokenServer implements EmitterAwareInterface
 
     protected function getTokenRevocationHandler(): TokenHandlerInterface
     {
-        $this->tokenRevocationHandler ??= new TokenRevocationHandler();
-
-        $this->tokenRevocationHandler->setClientRepository($this->clientRepository);
-        $this->tokenRevocationHandler->setAccessTokenRepository($this->accessTokenRepository);
-        $this->tokenRevocationHandler->setRefreshTokenRepository($this->refreshTokenRepository);
-        $this->tokenRevocationHandler->setPublicKey($this->publicKey);
-        $this->tokenRevocationHandler->setEmitter($this->getEmitter());
-        $this->tokenRevocationHandler->setEncryptionKey($this->encryptionKey);
-
-        return $this->tokenRevocationHandler;
+        return $this->configureHandler($this->tokenRevocationHandler ??= new TokenRevocationHandler());
     }
 
     protected function getTokenIntrospectionHandler(): TokenHandlerInterface
     {
-        $this->tokenIntrospectionHandler ??= new TokenIntrospectionHandler();
-
-        $this->tokenIntrospectionHandler->setClientRepository($this->clientRepository);
-        $this->tokenIntrospectionHandler->setAccessTokenRepository($this->accessTokenRepository);
-        $this->tokenIntrospectionHandler->setRefreshTokenRepository($this->refreshTokenRepository);
-        $this->tokenIntrospectionHandler->setPublicKey($this->publicKey);
-        $this->tokenIntrospectionHandler->setEmitter($this->getEmitter());
-        $this->tokenIntrospectionHandler->setEncryptionKey($this->encryptionKey);
-
-        return $this->tokenIntrospectionHandler;
+        return $this->configureHandler($this->tokenIntrospectionHandler ??= new TokenIntrospectionHandler());
     }
 
+    private function configureHandler(TokenHandlerInterface $handler): TokenHandlerInterface
+    {
+        $handler->setClientRepository($this->clientRepository);
+        $handler->setAccessTokenRepository($this->accessTokenRepository);
+        $handler->setRefreshTokenRepository($this->refreshTokenRepository);
+        $handler->setPublicKey($this->publicKey);
+        $handler->setEmitter($this->getEmitter());
+        $handler->setEncryptionKey($this->encryptionKey);
+
+        return $handler;
+    }
+
+    /**
+     * Respond to a token revocation request (RFC 7009).
+     *
+     * @throws OAuthServerException
+     */
     public function respondToTokenRevocationRequest(
         ServerRequestInterface $request,
         ResponseInterface $response
@@ -87,6 +101,11 @@ class TokenServer implements EmitterAwareInterface
         return $this->getTokenRevocationHandler()->respondToRequest($request, $response);
     }
 
+    /**
+     * Respond to a token introspection request (RFC 7662).
+     *
+     * @throws OAuthServerException
+     */
     public function respondToTokenIntrospectionRequest(
         ServerRequestInterface $request,
         ResponseInterface $response

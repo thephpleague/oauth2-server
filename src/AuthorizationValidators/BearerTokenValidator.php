@@ -19,6 +19,7 @@ use Lcobucci\JWT\Configuration;
 use Lcobucci\JWT\Exception;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
+use Lcobucci\JWT\Token\DataSet;
 use Lcobucci\JWT\UnencryptedToken;
 use Lcobucci\JWT\Validation\Constraint\LooseValidAt;
 use Lcobucci\JWT\Validation\Constraint\SignedWith;
@@ -30,8 +31,10 @@ use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
+use SensitiveParameter;
 
 use function date_default_timezone_get;
+use function is_string;
 use function preg_replace;
 use function trim;
 
@@ -90,39 +93,19 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
     }
 
     /**
-     * {@inheritdoc}
+     * Parse the JWT, verify its signature and validity period, and return its claims.
+     *
+     * @param non-empty-string $jwt
+     *
+     * @throws OAuthServerException
      */
-    public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
-    {
-        if ($request->hasHeader('authorization') === false) {
-            throw OAuthServerException::accessDenied('Missing "Authorization" header');
-        }
-
-        $header = $request->getHeader('authorization');
-        $jwt = trim((string) preg_replace('/^\s*Bearer\s/i', '', $header[0]));
-
-        if ($jwt === '') {
-            throw OAuthServerException::accessDenied('Missing "Bearer" token');
-        }
-
-        $claims = $this->validateBearerToken($request, $jwt);
-
-        // Return the request with additional attributes
-        return $request
-            ->withAttribute('oauth_access_token_id', $claims['jti'] ?? null)
-            ->withAttribute('oauth_client_id', $claims['aud'][0] ?? null)
-            ->withAttribute('oauth_user_id', $claims['sub'] ?? null)
-            ->withAttribute('oauth_scopes', $claims['scopes'] ?? null);
-    }
-
-    /**
-     * {@inheritdoc}
-     */
-    public function validateBearerToken(ServerRequestInterface $request, string $token): array
-    {
+    private function parseVerifiedClaims(
+        #[SensitiveParameter]
+        string $jwt
+    ): DataSet {
         try {
             // Attempt to parse the JWT
-            $token = $this->jwtConfiguration->parser()->parse($token);
+            $token = $this->jwtConfiguration->parser()->parse($jwt);
         } catch (Exception $exception) {
             throw OAuthServerException::accessDenied($exception->getMessage(), null, $exception);
         }
@@ -139,13 +122,60 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
             throw OAuthServerException::accessDenied('Access token is not an instance of UnencryptedToken');
         }
 
-        $claims = $token->claims();
+        return $token->claims();
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function validateBearerToken(
+        ServerRequestInterface $request,
+        #[SensitiveParameter]
+        string $token
+    ): array {
+        $claims = $this->parseVerifiedClaims($token);
+        $tokenId = $claims->get('jti');
+
+        // Other JWTs may be signed with the same key, e.g. an OpenID Connect ID token
+        if (!is_string($tokenId)) {
+            throw OAuthServerException::accessDenied('Access token has no identifier');
+        }
+
+        if ($this->accessTokenRepository->isAccessTokenRevoked($tokenId)) {
+            throw OAuthServerException::accessDenied('Access token has been revoked');
+        }
+
+        return $claims->all();
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
+    {
+        if ($request->hasHeader('authorization') === false) {
+            throw OAuthServerException::accessDenied('Missing "Authorization" header');
+        }
+
+        $header = $request->getHeader('authorization');
+        $jwt = trim((string) preg_replace('/^\s*Bearer\s/i', '', $header[0]));
+
+        if ($jwt === '') {
+            throw OAuthServerException::accessDenied('Missing "Bearer" token');
+        }
+
+        $claims = $this->parseVerifiedClaims($jwt);
 
         // Check if token has been revoked
         if ($this->accessTokenRepository->isAccessTokenRevoked($claims->get('jti'))) {
             throw OAuthServerException::accessDenied('Access token has been revoked');
         }
 
-        return $claims->all();
+        // Return the request with additional attributes
+        return $request
+            ->withAttribute('oauth_access_token_id', $claims->get('jti'))
+            ->withAttribute('oauth_client_id', $claims->get('aud')[0])
+            ->withAttribute('oauth_user_id', $claims->get('sub'))
+            ->withAttribute('oauth_scopes', $claims->get('scopes'));
     }
 }

@@ -266,13 +266,13 @@ class OAuthServerException extends Exception
     }
 
     /**
-     * Unsupported Token Type error.
+     * Unsupported Token Type error (RFC 7009, section 2.2.1).
      */
     public static function unsupportedTokenType(?string $hint = null): static
     {
         return new static(
             'The authorization server does not support the revocation of the presented token type.',
-            15,
+            17,
             'unsupported_token_type',
             400,
             $hint

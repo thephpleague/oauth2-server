@@ -42,12 +42,12 @@ class TokenRevocationHandlerTest extends TestCase
             'token' => 'token1',
         ]);
 
-        $handler = $this->getMockBuilder(TokenRevocationHandler::class)->onlyMethods(['validateToken'])->getMock();
+        $handler = $this->getMockBuilder(TokenRevocationHandler::class)->onlyMethods(['resolveToken'])->getMock();
         $handler->setClientRepository($clientRepository);
         $handler->setAccessTokenRepository($accessTokenRepository);
         $handler->expects(self::once())
-            ->method('validateToken')
-            ->with($request, $client)
+            ->method('resolveToken')
+            ->with($request)
             ->willReturn(['type' => 'access_token', 'data' => ['jti' => 'access1', 'aud' => ['client1']]]);
 
         $response = $handler->respondToRequest($request, new Response());
@@ -85,14 +85,15 @@ class TokenRevocationHandlerTest extends TestCase
             'token' => 'token1',
         ]);
 
-        $handler = $this->getMockBuilder(TokenRevocationHandler::class)->onlyMethods(['validateToken'])->getMock();
+        $handler = $this->getMockBuilder(TokenRevocationHandler::class)->onlyMethods(['resolveToken'])->getMock();
         $handler->setClientRepository($clientRepository);
         $handler->setAccessTokenRepository($accessTokenRepository);
         $handler->setRefreshTokenRepository($refreshTokenRepository);
         $handler->expects(self::once())
-            ->method('validateToken')
-            ->with($request, $client)
+            ->method('resolveToken')
+            ->with($request)
             ->willReturn(['type' => 'refresh_token', 'data' => [
+                'client_id' => 'client1',
                 'refresh_token_id' => 'refresh1',
                 'access_token_id' => 'access1',
             ]]);
@@ -133,13 +134,13 @@ class TokenRevocationHandlerTest extends TestCase
         ]);
 
         $handler = $this->getMockBuilder(TokenRevocationHandler::class)
-            ->onlyMethods(['validateToken'])->getMock();
+            ->onlyMethods(['resolveToken'])->getMock();
         $handler->setClientRepository($clientRepository);
         $handler->setAccessTokenRepository($accessTokenRepository);
         $handler->setRefreshTokenRepository($refreshTokenRepository);
         $handler->expects(self::once())
-            ->method('validateToken')
-            ->with($request, $client)
+            ->method('resolveToken')
+            ->with($request)
             ->willReturn(null);
 
         $response = $handler->respondToRequest($request, new Response());
@@ -249,12 +250,12 @@ class TokenRevocationHandlerTest extends TestCase
             'token' => 'token1',
         ]);
 
-        $handler = $this->getMockBuilder(TokenRevocationHandler::class)->onlyMethods(['validateToken'])->getMock();
+        $handler = $this->getMockBuilder(TokenRevocationHandler::class)->onlyMethods(['resolveToken'])->getMock();
         $handler->setClientRepository($clientRepository);
         $handler->setAccessTokenRepository($accessTokenRepository);
         $handler->expects(self::once())
-            ->method('validateToken')
-            ->with($request, $client)
+            ->method('resolveToken')
+            ->with($request)
             ->willReturn(['type' => 'access_token', 'data' => ['jti' => 'access1', 'aud' => ['client2']]]);
 
         $response = $handler->respondToRequest($request, new Response());

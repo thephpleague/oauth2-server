@@ -48,11 +48,15 @@ class TokenServerTest extends TestCase
     {
         $client = new ClientEntity();
         $client->setIdentifier('foo');
+        $client->setConfidential();
 
         $clientRepository = $this->createMock(ClientRepositoryInterface::class);
         $clientRepository->expects(self::once())->method('getClientEntity')
             ->with('foo')
             ->willReturn($client);
+        $clientRepository->expects(self::once())->method('validateClient')
+            ->with('foo', 'bar', null)
+            ->willReturn(true);
 
         $server = $this->getTokenServer($clientRepository);
 

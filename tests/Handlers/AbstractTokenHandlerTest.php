@@ -6,7 +6,7 @@ namespace LeagueTests\Handlers;
 
 use Closure;
 use DateTimeImmutable;
-use DateTimeInterface;
+use InvalidArgumentException;
 use Laminas\Diactoros\ServerRequest;
 use Lcobucci\JWT\Builder;
 use Lcobucci\JWT\Configuration;
@@ -15,16 +15,25 @@ use Lcobucci\JWT\Signer\Rsa\Sha256;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptTrait;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Handlers\AbstractTokenHandler;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use LeagueTests\Stubs\ClientEntity;
+use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
+use function array_diff_key;
+use function array_keys;
 use function base64_encode;
+use function json_encode;
 use function random_bytes;
 use function time;
+
+use const JSON_THROW_ON_ERROR;
 
 class AbstractTokenHandlerTest extends TestCase
 {
@@ -40,8 +49,6 @@ class AbstractTokenHandlerTest extends TestCase
         $request = (new ServerRequest())->withParsedBody([
             'token' => 'abcdef',
         ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client1');
 
         $validator = $this->createMock(BearerTokenValidatorInterface::class);
         $validator
@@ -53,12 +60,12 @@ class AbstractTokenHandlerTest extends TestCase
         $handler = $this->getAbstractTokenHandler();
         $handler->setBearerTokenValidator($validator);
 
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
+        $result = (fn () => $this->resolveToken($request))->call($handler);
 
         self::assertSame(['type' => 'access_token', 'data' => ['foo' => 'bar']], $result);
     }
 
-    public function testValidateAccessToken(): void
+    public function testResolveAccessToken(): void
     {
         $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
         $accessTokenRepository
@@ -80,11 +87,9 @@ class AbstractTokenHandlerTest extends TestCase
         $request = (new ServerRequest())->withParsedBody([
             'token' => $accessToken,
         ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client1');
 
         /** @var array{type: non-empty-string, data: array<non-empty-string, mixed>} $result */
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
+        $result = (fn () => $this->resolveToken($request))->call($handler);
         $result['data']['exp'] = $result['data']['exp']->getTimestamp();
 
         self::assertSame(['type' => 'access_token', 'data' => [
@@ -96,7 +101,7 @@ class AbstractTokenHandlerTest extends TestCase
         ]], $result);
     }
 
-    public function testValidateAccessTokenIsRevoked(): void
+    public function testResolveAccessTokenIsRevoked(): void
     {
         $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
         $accessTokenRepository
@@ -117,15 +122,13 @@ class AbstractTokenHandlerTest extends TestCase
         $request = (new ServerRequest())->withParsedBody([
             'token' => $accessToken,
         ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client1');
 
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
+        $result = (fn () => $this->resolveToken($request))->call($handler);
 
         self::assertNull($result);
     }
 
-    public function testValidateAccessTokenIsExpired(): void
+    public function testResolveAccessTokenIsExpired(): void
     {
         $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
         $accessTokenRepository->expects(self::never())->method('isAccessTokenRevoked');
@@ -142,51 +145,13 @@ class AbstractTokenHandlerTest extends TestCase
         $request = (new ServerRequest())->withParsedBody([
             'token' => $accessToken,
         ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client1');
 
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
+        $result = (fn () => $this->resolveToken($request))->call($handler);
 
         self::assertNull($result);
     }
 
-    public function testValidateAccessTokenWithMismatchClient(): void
-    {
-        $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
-        $accessTokenRepository
-            ->expects(self::once())
-            ->method('isAccessTokenRevoked')
-            ->with('access1')
-            ->willReturn(false);
-
-        $handler = $this->getAbstractTokenHandler();
-        $handler->setAccessTokenRepository($accessTokenRepository);
-
-        $expireTime = time() + 1000;
-        $accessToken = $this->getJwtToken(fn (Builder $builder) =>
-            $builder->permittedFor('client1')
-                ->relatedTo('user1')
-                ->identifiedBy('access1')
-                ->expiresAt((new DateTimeImmutable())->setTimestamp($expireTime)));
-        $request = (new ServerRequest())->withParsedBody([
-            'token' => $accessToken,
-        ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client2');
-
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
-        self::assertNotNull($result);
-        $result['data']['exp'] = $result['data']['exp']->getTimestamp();
-
-        self::assertSame(['type' => 'access_token', 'data' => [
-            'aud' => ['client1'],
-            'sub' => 'user1',
-            'jti' => 'access1',
-            'exp' => $expireTime,
-        ]], $result);
-    }
-
-    public function testValidateAccessTokenWithInvalidToken(): void
+    public function testResolveAccessTokenWithInvalidToken(): void
     {
         $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
         $accessTokenRepository->expects(self::never())->method('isAccessTokenRevoked');
@@ -197,125 +162,230 @@ class AbstractTokenHandlerTest extends TestCase
         $request = (new ServerRequest())->withParsedBody([
             'token' => 'abcdef',
         ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client1');
 
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
+        $result = (fn () => $this->resolveToken($request))->call($handler);
 
         self::assertNull($result);
     }
 
-    public function testValidateRefreshToken(): void
+    public function testResolveRefreshToken(): void
     {
-        $refreshTokenRepository = $this->createMock(RefreshTokenRepositoryInterface::class);
-        $refreshTokenRepository
-            ->expects(self::once())
-            ->method('isRefreshTokenRevoked')
-            ->with('refresh1')
-            ->willReturn(false);
-
-        $handler = $this->getAbstractTokenHandler();
-        $handler->setRefreshTokenRepository($refreshTokenRepository);
-
-        $refreshToken = $this->encrypt(json_encode([
-            'refresh_token_id' => 'refresh1',
-            'expire_time' => $expireTime = time() + 1000,
-            'client_id' => 'client1',
-            'foo' => 'bar',
-        ], flags: JSON_THROW_ON_ERROR));
-        $request = (new ServerRequest())->withParsedBody([
-            'token' => $refreshToken,
-        ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client1');
-
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
-
-        self::assertSame(['type' => 'refresh_token', 'data' => [
-            'refresh_token_id' => 'refresh1',
-            'expire_time' => $expireTime,
-            'client_id' => 'client1',
-            'foo' => 'bar',
-        ]], $result);
-    }
-
-    public function testValidateRefreshTokenIsRevoked(): void
-    {
-        $refreshTokenRepository = $this->createMock(RefreshTokenRepositoryInterface::class);
-        $refreshTokenRepository
-            ->expects(self::once())
-            ->method('isRefreshTokenRevoked')
-            ->with('refresh1')
-            ->willReturn(true);
-
-        $handler = $this->getAbstractTokenHandler();
-        $handler->setRefreshTokenRepository($refreshTokenRepository);
-
-        $refreshToken = $this->encrypt(json_encode([
-            'refresh_token_id' => 'refresh1',
-            'expire_time' => time() + 1000,
-            'client_id' => 'client1',
-        ], flags: JSON_THROW_ON_ERROR));
-        $request = (new ServerRequest())->withParsedBody([
-            'token' => $refreshToken,
-        ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client1');
-
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
-
-        self::assertNull($result);
-    }
-
-    public function testValidateRefreshTokenIsExpired(): void
-    {
+        // The state of a refresh token is up to the handlers: looking it up may not be free of side effects
         $refreshTokenRepository = $this->createMock(RefreshTokenRepositoryInterface::class);
         $refreshTokenRepository->expects(self::never())->method('isRefreshTokenRevoked');
 
         $handler = $this->getAbstractTokenHandler();
         $handler->setRefreshTokenRepository($refreshTokenRepository);
 
-        $refreshToken = $this->encrypt(json_encode([
+        $data = [
+            'client_id' => 'client1',
             'refresh_token_id' => 'refresh1',
+            'access_token_id' => 'access1',
+            'scopes' => [],
+            'user_id' => null,
             'expire_time' => time() - 1000,
-            'client_id' => 'client1',
-        ], flags: JSON_THROW_ON_ERROR));
+        ];
         $request = (new ServerRequest())->withParsedBody([
-            'token' => $refreshToken,
+            'token' => $this->encrypt(json_encode($data, flags: JSON_THROW_ON_ERROR)),
         ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client1');
 
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
+        $result = (fn () => $this->resolveToken($request))->call($handler);
 
-        self::assertNull($result);
+        self::assertSame(['type' => 'refresh_token', 'data' => $data], $result);
     }
 
-    public function testValidateRefreshTokenWithMismatchClient(): void
+    #[DataProvider('malformedRefreshTokenProvider')]
+    public function testResolveMalformedRefreshToken(string $payload): void
     {
-        $refreshTokenRepository = $this->createMock(RefreshTokenRepositoryInterface::class);
-        $refreshTokenRepository->expects(self::never())->method('isRefreshTokenRevoked');
+        $request = (new ServerRequest())->withParsedBody(['token' => $this->encrypt($payload)]);
+        $handler = $this->getAbstractTokenHandler();
+
+        self::assertNull((fn () => $this->resolveToken($request))->call($handler));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function malformedRefreshTokenProvider(): array
+    {
+        $refreshToken = [
+            'client_id' => 'client1',
+            'refresh_token_id' => 'refresh1',
+            'access_token_id' => 'access1',
+            'scopes' => [],
+            'user_id' => 'user1',
+            'expire_time' => 9999999999,
+        ];
+
+        $cases = [
+            'not JSON' => ['foo'],
+            'not an object' => ['"foo"'],
+            'authorization code' => [json_encode([
+                'client_id' => 'client1',
+                'redirect_uri' => null,
+                'auth_code_id' => 'code1',
+                'scopes' => [],
+                'user_id' => 'user1',
+                'expire_time' => 9999999999,
+            ], flags: JSON_THROW_ON_ERROR)],
+        ];
+
+        foreach (array_keys($refreshToken) as $key) {
+            $cases['without ' . $key] = [
+                json_encode(array_diff_key($refreshToken, [$key => true]), flags: JSON_THROW_ON_ERROR),
+            ];
+        }
+
+        return $cases;
+    }
+
+    /**
+     * Other JWTs, such as an ID token, may be signed with the same key.
+     */
+    public function testResolveJwtWithoutIdentifier(): void
+    {
+        $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
+        $accessTokenRepository->expects(self::never())->method('isAccessTokenRevoked');
 
         $handler = $this->getAbstractTokenHandler();
-        $handler->setRefreshTokenRepository($refreshTokenRepository);
+        $handler->setAccessTokenRepository($accessTokenRepository);
 
-        $refreshToken = $this->encrypt(json_encode([
-            'refresh_token_id' => 'refresh1',
-            'expire_time' => time() + 1000,
-            'client_id' => 'client2',
-        ], flags: JSON_THROW_ON_ERROR));
         $request = (new ServerRequest())->withParsedBody([
-            'token' => $refreshToken,
+            'token' => $this->getJwtToken(static fn (Builder $builder) => $builder->permittedFor('client1')),
         ]);
+
+        self::assertNull((fn () => $this->resolveToken($request))->call($handler));
+    }
+
+    /**
+     * @param string|string[] $hint
+     * @param string[]        $expectedOrder
+     */
+    #[DataProvider('tokenTypeHintProvider')]
+    public function testTokenTypeHintOnlyDecidesTheOrder(string|array|null $hint, array $expectedOrder): void
+    {
+        $order = [];
+
+        $validator = $this->createMock(BearerTokenValidatorInterface::class);
+        $validator->method('validateBearerToken')->willReturnCallback(
+            function () use (&$order): never {
+                $order[] = 'access_token';
+
+                throw OAuthServerException::accessDenied();
+            }
+        );
+
+        $handler = $this->getMockBuilder(AbstractTokenHandler::class)
+            ->onlyMethods(['respondToRequest', 'decrypt'])
+            ->getMock();
+        $handler->setBearerTokenValidator($validator);
+        $handler->method('decrypt')->willReturnCallback(
+            function () use (&$order): never {
+                $order[] = 'refresh_token';
+
+                throw new InvalidArgumentException();
+            }
+        );
+
+        $request = (new ServerRequest())->withParsedBody(['token' => 'abcdef', 'token_type_hint' => $hint]);
+
+        self::assertNull((fn () => $this->resolveToken($request))->call($handler));
+        self::assertSame($expectedOrder, $order);
+    }
+
+    /**
+     * @return array<string, array{string|string[]|null, string[]}>
+     */
+    public static function tokenTypeHintProvider(): array
+    {
+        return [
+            'none' => [null, ['access_token', 'refresh_token']],
+            'access token' => ['access_token', ['access_token', 'refresh_token']],
+            'refresh token' => ['refresh_token', ['refresh_token', 'access_token']],
+            'unknown' => ['foo', ['access_token', 'refresh_token']],
+            'malformed' => [['refresh_token'], ['access_token', 'refresh_token']],
+        ];
+    }
+
+    public function testRepositoryFailureIsNotAnInvalidToken(): void
+    {
+        $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
+        $accessTokenRepository->method('isAccessTokenRevoked')->willThrowException(new RuntimeException('down'));
+
+        $handler = $this->getAbstractTokenHandler();
+        $handler->setAccessTokenRepository($accessTokenRepository);
+
+        $request = (new ServerRequest())->withParsedBody([
+            'token' => $this->getJwtToken(static fn (Builder $builder) => $builder->identifiedBy('access1')),
+        ]);
+
+        $this->expectExceptionObject(new RuntimeException('down'));
+
+        (fn () => $this->resolveToken($request))->call($handler);
+    }
+
+    public function testServerErrorIsNotAnInvalidToken(): void
+    {
+        $exception = OAuthServerException::serverError('down');
+
+        $validator = $this->createMock(BearerTokenValidatorInterface::class);
+        $validator->method('validateBearerToken')->willThrowException($exception);
+
+        $handler = $this->getAbstractTokenHandler();
+        $handler->setBearerTokenValidator($validator);
+
+        $request = (new ServerRequest())->withParsedBody(['token' => 'abcdef']);
+
+        $this->expectExceptionObject($exception);
+
+        (fn () => $this->resolveToken($request))->call($handler);
+    }
+
+    public function testMissingEncryptionKeyIsNotAnInvalidToken(): void
+    {
+        $handler = $this->getAbstractTokenHandler();
+        $handler->setEncryptionKey(null);
+
+        $request = (new ServerRequest())->withParsedBody(['token' => 'abcdef']);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Encryption key not set');
+
+        (fn () => $this->resolveToken($request))->call($handler);
+    }
+
+    /**
+     * @param array<non-empty-string, mixed> $tokenData
+     */
+    #[DataProvider('ownershipProvider')]
+    public function testIsIssuedTo(array $tokenData, bool $expected): void
+    {
         $client = new ClientEntity();
         $client->setIdentifier('client1');
 
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
+        $handler = $this->getAbstractTokenHandler();
 
-        self::assertNull($result);
+        self::assertSame($expected, (fn () => $this->isIssuedTo($client, $tokenData))->call($handler));
     }
 
-    public function testValidateRefreshTokenWithInvalidToken(): void
+    /**
+     * @return array<string, array{array<non-empty-string, mixed>, bool}>
+     */
+    public static function ownershipProvider(): array
+    {
+        return [
+            'client_id' => [['client_id' => 'client1'], true],
+            'other client_id' => [['client_id' => 'client2'], false],
+            'client_id wins over audience' => [['client_id' => 'client2', 'aud' => ['client1']], false],
+            'audience' => [['aud' => ['client1']], true],
+            'audience string' => [['aud' => 'client1'], true],
+            'other audience' => [['aud' => ['client2']], false],
+            'further audience' => [['aud' => ['client2', 'client1']], false],
+            'nothing' => [[], false],
+        ];
+    }
+
+    public function testResolveRefreshTokenWithInvalidToken(): void
     {
         $refreshTokenRepository = $this->createMock(RefreshTokenRepositoryInterface::class);
         $refreshTokenRepository->expects(self::never())->method('isRefreshTokenRevoked');
@@ -326,10 +396,8 @@ class AbstractTokenHandlerTest extends TestCase
         $request = (new ServerRequest())->withParsedBody([
             'token' => 'abcdef',
         ]);
-        $client = new ClientEntity();
-        $client->setIdentifier('client1');
 
-        $result = (fn () => $this->validateToken($request, $client))->call($handler);
+        $result = (fn () => $this->resolveToken($request))->call($handler);
 
         self::assertNull($result);
     }
@@ -341,6 +409,7 @@ class AbstractTokenHandlerTest extends TestCase
     {
         $handler = $this->getMockBuilder(AbstractTokenHandler::class)->onlyMethods(['respondToRequest'])->getMock();
 
+        $handler->setAccessTokenRepository($this->createMock(AccessTokenRepositoryInterface::class));
         $handler->setEncryptionKey($this->encryptionKey);
         $handler->setPublicKey(new CryptKey('file://' . __DIR__ . '/../Stubs/public.key'));
 
