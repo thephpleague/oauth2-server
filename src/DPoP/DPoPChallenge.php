@@ -84,14 +84,14 @@ final class DPoPChallenge
     /**
      * Do not add an error if the request lacked authentication information (RFC 6750, section 3.1).
      *
-     * A value with characters that RFC 6750, section 3 does not allow is left out. Both are also in the body of the
-     * response.
+     * A value with characters that RFC 6750, section 3 does not allow is left out, and a description without an error
+     * too.
      */
     public function withError(string $error, ?string $description = null): self
     {
         $challenge = clone $this;
         $challenge->error = self::isValidErrorText($error) ? $error : null;
-        $challenge->errorDescription = $description !== null && self::isValidErrorText($description)
+        $challenge->errorDescription = $challenge->error !== null && $description !== null && self::isValidErrorText($description)
             ? $description
             : null;
 

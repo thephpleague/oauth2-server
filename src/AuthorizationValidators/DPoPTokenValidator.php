@@ -136,23 +136,62 @@ final class DPoPTokenValidator implements AuthorizationValidatorInterface
             return $exception;
         }
 
-        // `access_denied` is not an error code of a resource server (RFC 6750, section 3.1)
-        if ($exception->getErrorType() === 'access_denied' && $exception->getHttpStatusCode() === 401) {
-            $exception = new OAuthServerException(
-                'The access token provided is expired, revoked, malformed, or invalid for other reasons.',
-                19,
-                'invalid_token',
-                401,
-                $exception->getHint(),
-                null,
-                $exception
-            );
+        // The token was understood, but access is refused for another reason. A challenge would ask the client for a new
+        // token, which does not help
+        if ($exception->getErrorType() === 'access_denied' && $exception->getHttpStatusCode() === 403) {
+            return $exception;
         }
 
+        // `access_denied` is not an error code of a resource server (RFC 6750, section 3.1). The application may have its
+        // own handling for a subclass
+        if (
+            $exception->getErrorType() === 'access_denied'
+            && $exception->getHttpStatusCode() === 401
+            && $exception::class === OAuthServerException::class
+        ) {
+            $exception = $this->createInvalidToken($exception);
+        }
+
+        // The application may have removed the message from the body
+        $description = ($exception->getPayload()['error_description'] ?? null) === $exception->getMessage()
+            ? $exception->getMessage()
+            : null;
+
         $exception->setDPoPChallenge(
-            $this->challenge->withError($exception->getErrorType(), $exception->getMessage())
+            $exception->getErrorType() === 'access_denied'
+                ? $this->challenge
+                : $this->challenge->withError($exception->getErrorType(), $description)
         );
 
         return $exception;
+    }
+
+    /**
+     * Keeps a payload that the other validator has changed.
+     */
+    private function createInvalidToken(OAuthServerException $exception): OAuthServerException
+    {
+        $invalidToken = new OAuthServerException(
+            'The access token provided is expired, revoked, malformed, or invalid for other reasons.',
+            19,
+            'invalid_token',
+            401,
+            $exception->getHint(),
+            null,
+            $exception
+        );
+        $payload = $exception->getPayload();
+
+        if (($payload['error'] ?? null) === $exception->getErrorType()) {
+            $payload['error'] = $invalidToken->getErrorType();
+        }
+
+        if (($payload['error_description'] ?? null) === $exception->getMessage()) {
+            $payload['error_description'] = $invalidToken->getMessage();
+        }
+
+        $invalidToken->setPayload($payload);
+
+        return $invalidToken;
     }
 }
