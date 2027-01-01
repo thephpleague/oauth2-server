@@ -60,6 +60,14 @@ class PublicKeyPemTest extends TestCase
             "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n" . PemBundle::export($key) . $publicKey,
             $publicKey,
         ];
+        yield 'after another public key with text behind it' => [
+            trim(PemBundle::publicKey(PemBundle::newKey())) . " not used any more\n" . PemBundle::export($key) . $publicKey,
+            $publicKey,
+        ];
+        yield 'after a public key with white space behind it' => [
+            trim($publicKey) . " \t\n" . PemBundle::export($key) . PemBundle::publicKey(PemBundle::newKey()),
+            $publicKey,
+        ];
         yield 'before a certificate with the old label' => [
             PemBundle::export($key) . str_replace('CERTIFICATE', 'X509 CERTIFICATE', PemBundle::certificate($key)),
             $publicKey,

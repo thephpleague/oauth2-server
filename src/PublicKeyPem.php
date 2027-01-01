@@ -30,10 +30,10 @@ final class PublicKeyPem
 {
     /**
      * Blocks that OpenSSL reads a public key from. One with headers, which could be encrypted too, does not match. OpenSSL
-     * ignores a byte order mark at the start.
+     * ignores a byte order mark at the start, and skips a block with text after its last line.
      */
     private const PUBLIC_BLOCK_PATTERN = '/(?:^|\A\xEF\xBB\xBF)-----BEGIN ((?:X509 )?CERTIFICATE|(?:RSA )?PUBLIC KEY)-----'
-        . '[A-Za-z0-9+\/=\s]++^-----END \1-----/m';
+        . '[A-Za-z0-9+\/=\s]++^-----END \1-----[\x00-\x20]*?$/m';
 
     /**
      * Return what OpenSSL may read a public key from: the contents as they are if they have no private key, otherwise only
