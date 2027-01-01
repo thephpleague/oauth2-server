@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and a wrong pass phrase no longer makes OpenSSL ask for one on the terminal (Issue #740)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added

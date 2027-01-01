@@ -28,6 +28,8 @@ use function openssl_pkey_get_details;
 use function openssl_pkey_get_private;
 use function openssl_pkey_get_public;
 use function sprintf;
+use function str_contains;
+use function strpbrk;
 use function trigger_error;
 
 class CryptKey implements CryptKeyInterface
@@ -42,6 +44,8 @@ class CryptKey implements CryptKeyInterface
     protected string $keyPath;
 
     public function __construct(
+        // May be the key itself, which must not end up in a stack trace
+        #[SensitiveParameter]
         string $keyPath,
         #[SensitiveParameter]
         protected ?string $passPhrase = null,
@@ -52,6 +56,9 @@ class CryptKey implements CryptKeyInterface
             $this->keyPath = '';
             // There's no file, so no need for permission check.
             $keyPermissionsCheck = false;
+        } elseif (str_contains($keyPath, '-----BEGIN') || strpbrk($keyPath, "\r\n") !== false) {
+            // This is a key that cannot be read. If it was used as a path, PHP could log it in a warning.
+            throw new LogicException('Invalid key supplied');
         } elseif (is_file($keyPath)) {
             if (str_starts_with($keyPath, self::FILE_PREFIX) === false) {
                 $keyPath = self::FILE_PREFIX . $keyPath;
@@ -111,6 +118,11 @@ class CryptKey implements CryptKeyInterface
         string $passPhrase
     ): bool {
         $privateKey = openssl_pkey_get_private($contents, $passPhrase);
+
+        if ($privateKey === false && str_contains($contents, 'PRIVATE KEY-----')) {
+            // OpenSSL would ask for the pass phrase on the terminal if it looked for a public key in here
+            return false;
+        }
 
         $key = $privateKey instanceof OpenSSLAsymmetricKey ? $privateKey : openssl_pkey_get_public($contents);
 
