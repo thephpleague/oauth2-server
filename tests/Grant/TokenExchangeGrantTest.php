@@ -956,6 +956,32 @@ class TokenExchangeGrantTest extends TestCase
 
     // Integration
 
+    /**
+     * Run requests that take turns whenever the repository waits for I/O, however often that is.
+     *
+     * @param array<string, Closure(): (ResponseInterface|OAuthServerException)> $requests
+     *
+     * @return array<string, ResponseInterface|OAuthServerException>
+     */
+    private static function takeTurns(array $requests): array
+    {
+        $fibers = array_map(static fn (Closure $request): Fiber => new Fiber($request), $requests);
+
+        foreach ($fibers as $fiber) {
+            $fiber->start();
+        }
+
+        do {
+            $running = array_filter($fibers, static fn (Fiber $fiber): bool => !$fiber->isTerminated());
+
+            foreach ($running as $fiber) {
+                $fiber->resume();
+            }
+        } while ($running !== []);
+
+        return array_map(static fn (Fiber $fiber) => $fiber->getReturn(), $fibers);
+    }
+
     public function testConcurrentExchanges(): void
     {
         $decide = static fn () => TokenExchangeApproval::delegation();
@@ -971,18 +997,15 @@ class TokenExchangeGrantTest extends TestCase
             Fiber::suspend();
         };
         $server = $this->createServer($this->createGrant($decide));
-        $fibers = [];
+        $respond = static fn (string $client) => $server->respondToAccessTokenRequest($request($client), new Response());
+        $responses = self::takeTurns([
+            'gateway' => static fn () => $respond('gateway'),
+            'frontend' => static fn () => $respond('frontend'),
+        ]);
 
-        foreach (['gateway', 'frontend'] as $client) {
-            $fibers[$client] = new Fiber(
-                static fn () => $server->respondToAccessTokenRequest($request($client), new Response())
-            );
-            $fibers[$client]->start();
-        }
-
-        foreach ($fibers as $client => $fiber) {
-            $fiber->resume();
-            $claims = self::getClaims(json_decode((string) $fiber->getReturn()->getBody(), true));
+        foreach ($responses as $client => $response) {
+            self::assertInstanceOf(ResponseInterface::class, $response);
+            $claims = self::getClaims(json_decode((string) $response->getBody(), true));
 
             self::assertSame($client, $claims['aud']);
             self::assertSame('user of ' . $client, $claims['sub']);
@@ -994,24 +1017,23 @@ class TokenExchangeGrantTest extends TestCase
         // Without the server there are no copies of the grant. It notices that the restrictions are not the right ones.
         $grant = $this->createGrant($decide);
         $this->createServer($grant);
-        $fibers = [];
-
-        foreach (['gateway', 'frontend'] as $client) {
-            $fibers[$client] = new Fiber(static fn () => $grant->respondToAccessTokenRequest(
-                $request($client),
-                new BearerTokenResponse(),
-                new DateInterval('PT5M')
-            ));
-            $fibers[$client]->start();
-        }
-
-        foreach ($fibers as $fiber) {
+        $respond = static function (string $client) use ($grant, $request): OAuthServerException {
             try {
-                $fiber->resume();
-                self::fail('The restrictions of the other request were used');
+                $grant->respondToAccessTokenRequest($request($client), new BearerTokenResponse(), new DateInterval('PT5M'));
             } catch (OAuthServerException $exception) {
-                self::assertSame('server_error', $exception->getErrorType());
+                return $exception;
             }
+
+            self::fail('The restrictions of the other request were used');
+        };
+        $exceptions = self::takeTurns([
+            'gateway' => static fn () => $respond('gateway'),
+            'frontend' => static fn () => $respond('frontend'),
+        ]);
+
+        foreach ($exceptions as $exception) {
+            self::assertInstanceOf(OAuthServerException::class, $exception);
+            self::assertSame('server_error', $exception->getErrorType());
         }
     }
 
