@@ -30,6 +30,12 @@ class ResourceServer
         if ($publicKey instanceof CryptKeyInterface === false) {
             $publicKey = new CryptKey($publicKey);
         }
+
+        // Any other validator does not get the key
+        if ($authorizationValidator === null || $authorizationValidator instanceof BearerTokenValidator) {
+            JwtKey::assertCanVerify($publicKey);
+        }
+
         $this->publicKey = $publicKey;
     }
 

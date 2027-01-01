@@ -72,6 +72,9 @@ class AuthorizationServer implements EmitterAwareInterface
             $privateKey = new CryptKey($privateKey);
         }
 
+        // Otherwise an unusable key would only be noticed after the first access token was stored
+        JwtKey::assertCanSign($privateKey);
+
         $this->privateKey = $privateKey;
         $this->encryptionKey = $encryptionKey;
 
