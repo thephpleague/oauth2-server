@@ -80,6 +80,16 @@ class StepUpAuthenticationTest extends TestCase
     private ?AuthenticationContext $contextOfTheRepository = null;
 
     /**
+     * @var string[]|string
+     */
+    private array|string $redirectUris = self::REDIRECT_URI;
+
+    /**
+     * @var list<string|null> The user identifiers that new tokens were requested for
+     */
+    private array $userIdentifiers = [];
+
+    /**
      * @var list<AccessTokenEntityInterface>
      */
     private array $persistedTokens = [];
@@ -98,6 +108,8 @@ class StepUpAuthenticationTest extends TestCase
         $this->accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
         $this->accessTokenRepository->method('getNewToken')->willReturnCallback(
             function (ClientEntityInterface $client, array $scopes, ?string $userIdentifier): AccessTokenEntity {
+                $this->userIdentifiers[] = $userIdentifier;
+
                 if ($this->repositoryWaits) {
                     Fiber::suspend();
                 }
@@ -132,7 +144,7 @@ class StepUpAuthenticationTest extends TestCase
     {
         $client = new ClientEntity();
         $client->setIdentifier('client');
-        $client->setRedirectUri(self::REDIRECT_URI);
+        $client->setRedirectUri($this->redirectUris);
         $client->setConfidential();
 
         $clientRepository = $this->createMock(ClientRepositoryInterface::class);
@@ -751,6 +763,50 @@ class StepUpAuthenticationTest extends TestCase
         $this->requestToken($server, ['grant_type' => 'refresh_token', 'refresh_token' => $this->refreshToken([])]);
     }
 
+    public function testContextIsOnlyKeptForOneToken(): void
+    {
+        $grant = new class ($this->authCodeRepository, $this->refreshTokenRepository, new DateInterval('PT10M')) extends AuthCodeGrant {
+            public function issueTwice(ClientEntityInterface $client): AccessTokenEntityInterface
+            {
+                $issue = fn () => $this->issueAccessToken(new DateInterval('PT1H'), $client, '123');
+                $this->issueWithAuthenticationContext(new AuthenticationContext('mfa'), $issue);
+
+                return $issue();
+            }
+        };
+        $this->server(true, $grant);
+        $token = $grant->issueTwice(new ClientEntity());
+
+        self::assertInstanceOf(AuthenticatedAccessTokenEntity::class, $token);
+        self::assertNull($token->getAuthenticationContext());
+    }
+
+    public function testUnmetRequirementsAreSentToTheRequestedRedirectUri(): void
+    {
+        $this->redirectUris = ['https://client.example.com/other', self::REDIRECT_URI];
+        $server = $this->server();
+        $request = $this->authorize($server, ['acr_values' => 'mfa', 'redirect_uri' => self::REDIRECT_URI]);
+        $request->setAuthenticationContext(new AuthenticationContext());
+
+        try {
+            $this->complete($server, $request);
+            self::fail('The requirements are not met');
+        } catch (OAuthServerException $exception) {
+            self::assertStringStartsWith(self::REDIRECT_URI . '?', (string) $exception->getRedirectUri());
+        }
+    }
+
+    public function testEntityIsCheckedForTheUser(): void
+    {
+        $server = $this->server();
+        $request = $this->authorize($server, ['acr_values' => 'mfa']);
+        $this->approve($request, 'mfa', time());
+        $this->complete($server, $request);
+
+        // Not known in the authorization request yet, but when it is completed
+        self::assertSame([null, '123'], $this->userIdentifiers);
+    }
+
     public function testContextDoesNotLeakIntoTheNextToken(): void
     {
         $server = $this->server();
@@ -810,7 +866,10 @@ class StepUpAuthenticationTest extends TestCase
                 string|null $userIdentifier,
                 array $scopes = []
             ): AccessTokenEntityInterface {
-                return $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
+                $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
+                $this->accessTokenRepository->persistNewAccessToken($accessToken);
+
+                return $accessToken;
             }
         };
         $server = $this->server(true, $grant);
@@ -818,6 +877,18 @@ class StepUpAuthenticationTest extends TestCase
         $this->approve($request, 'mfa', time());
         $code = $this->complete($server, $request)['code'];
 
+        // A missing interface is noticed before the override is called
+        $this->entityIsAware = false;
+
+        try {
+            $this->requestToken($server, ['grant_type' => 'authorization_code', 'code' => $code]);
+            self::fail('The entity cannot carry the context');
+        } catch (LogicException $exception) {
+            self::assertStringContainsString(AuthenticationContextAwareInterface::class, $exception->getMessage());
+            self::assertSame([], $this->persistedTokens);
+        }
+
+        $this->entityIsAware = true;
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('must keep the authentication context');
 

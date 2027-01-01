@@ -36,6 +36,10 @@ interface AuthenticationRequirementsAwareInterface
      * Report how and when the user authenticated. Report what really happened,
      * even if it is not what the client asked for: the grant then answers with
      * the `unmet_authentication_requirements` error.
+     *
+     * Always report both the acr and the time if they are known, whatever the
+     * client asked for. A resource server cannot check a value that is missing
+     * in the access token, and the user would have to authenticate again.
      */
     public function setAuthenticationContext(?AuthenticationContext $context): void;
 }
