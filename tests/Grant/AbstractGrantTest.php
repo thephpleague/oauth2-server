@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LeagueTests\Grant;
 
 use DateInterval;
+use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
@@ -24,10 +25,13 @@ use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\RefreshTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 use function base64_encode;
+use function chr;
+use function range;
 
 class AbstractGrantTest extends TestCase
 {
@@ -495,6 +499,90 @@ class AbstractGrantTest extends TestCase
         $this->expectException(OAuthServerException::class);
 
         $grantMock->validateScopes('basic   ');
+    }
+
+    /**
+     * @return array<string, array{string|array<array-key, mixed>}>
+     */
+    public static function malformedScopeProvider(): array
+    {
+        return [
+            'quote'                    => ['a"b'],
+            'backslash'                => ['a\\b'],
+            'tab'                      => ["a\tb"],
+            'line feed'                => ["a\nb"],
+            'NUL byte'                 => ["a\0b"],
+            'DEL'                      => ["a\x7Fb"],
+            'not ASCII'                => ['réad'],
+            'invalid UTF-8'            => ["a\xFFb"],
+            'second scope'             => ['basic a"b'],
+            'trailing line feed'       => [["basic\n"]],
+            'space in an array entry'  => [['basic test']],
+            'empty array entry'        => [['']],
+            'array entry is an array'  => [[['basic']]],
+            'array entry is null'      => [[null]],
+            'array entry is a number'  => [[1]],
+            'array entry is an object' => [[(object) ['identifier' => 'basic']]],
+        ];
+    }
+
+    /**
+     * @param string|array<array-key, mixed> $scopes
+     */
+    #[DataProvider('malformedScopeProvider')]
+    public function testValidateScopesMalformedScope(string|array $scopes): void
+    {
+        $scope = new ScopeEntity();
+        $scope->setIdentifier('basic');
+
+        // Like a database that is not exact about the scope it is asked for
+        $scopeRepositoryMock = $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock();
+        $scopeRepositoryMock
+            ->expects($scopes === 'basic a"b' ? self::once() : self::never())
+            ->method('getScopeEntityByIdentifier')
+            ->willReturn($scope);
+
+        $grantMock = $this->getMockBuilder(AbstractGrant::class)
+            ->onlyMethods(['getIdentifier', 'respondToAccessTokenRequest'])
+            ->getMock();
+        $grantMock->setScopeRepository($scopeRepositoryMock);
+
+        try {
+            $grantMock->validateScopes($scopes, 'https://client.example/cb?state=foo');
+            self::fail('The scope was accepted');
+        } catch (OAuthServerException $e) {
+            self::assertSame('invalid_scope', $e->getErrorType());
+            self::assertSame('https://client.example/cb?state=foo', $e->getRedirectUri());
+
+            $location = $e->generateHttpResponse(new Response())->getHeaderLine('Location');
+            self::assertMatchesRegularExpression('/^[\x21-\x7E]+$/D', $location);
+            self::assertStringStartsWith('https://client.example/cb?state=foo&error=invalid_scope&', $location);
+        }
+    }
+
+    public function testValidateScopesEveryAllowedCharacter(): void
+    {
+        $identifier = '';
+
+        foreach ([0x21, ...range(0x23, 0x5B), ...range(0x5D, 0x7E)] as $character) {
+            $identifier .= chr($character);
+        }
+
+        $scope = new ScopeEntity();
+        $scopeRepositoryMock = $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock();
+        $scopeRepositoryMock
+            ->expects(self::exactly(2))
+            ->method('getScopeEntityByIdentifier')
+            ->with($identifier)
+            ->willReturn($scope);
+
+        $grantMock = $this->getMockBuilder(AbstractGrant::class)
+            ->onlyMethods(['getIdentifier', 'respondToAccessTokenRequest'])
+            ->getMock();
+        $grantMock->setScopeRepository($scopeRepositoryMock);
+
+        self::assertSame([$scope], $grantMock->validateScopes($identifier));
+        self::assertSame([$scope], $grantMock->validateScopes([$identifier]));
     }
 
     public function testGenerateUniqueIdentifier(): void

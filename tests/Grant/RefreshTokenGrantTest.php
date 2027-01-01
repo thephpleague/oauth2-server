@@ -337,6 +337,72 @@ class RefreshTokenGrantTest extends TestCase
         $grant->respondToAccessTokenRequest($serverRequest, $responseType, new DateInterval('PT5M'));
     }
 
+    public function testOldRefreshTokenWithMalformedScope(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('foo');
+
+        $clientRepositoryMock = $this->getMockBuilder(ClientRepositoryInterface::class)->getMock();
+        $clientRepositoryMock->method('getClientEntity')->willReturn($client);
+
+        $scope = new ScopeEntity();
+        $scope->setIdentifier('read');
+
+        $accessToken = new AccessTokenEntity();
+        $accessToken->setClient($client);
+
+        $accessTokenRepositoryMock = $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock();
+        $accessTokenRepositoryMock->expects(self::once())->method('getNewToken')->with($client, [$scope])->willReturn($accessToken);
+        $accessTokenRepositoryMock->expects(self::once())->method('revokeAccessToken');
+
+        $refreshTokenRepositoryMock = $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock();
+        $refreshTokenRepositoryMock->expects(self::once())->method('revokeRefreshToken');
+
+        $scopeRepositoryMock = $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock();
+        $scopeRepositoryMock->method('getScopeEntityByIdentifier')->willReturn($scope);
+        $scopeRepositoryMock->method('finalizeScopes')->willReturnArgument(0);
+
+        $grant = new RefreshTokenGrant($refreshTokenRepositoryMock);
+        $grant->setClientRepository($clientRepositoryMock);
+        $grant->setAccessTokenRepository($accessTokenRepositoryMock);
+        $grant->setScopeRepository($scopeRepositoryMock);
+        $grant->setEncryptionKey($this->cryptStub->getKey());
+        $grant->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
+
+        $parameters = [
+            'client_id'     => 'foo',
+            'refresh_token' => $this->cryptStub->doEncrypt(json_encode([
+                'client_id'        => 'foo',
+                'refresh_token_id' => 'zyxwvu',
+                'access_token_id'  => 'abcdef',
+                'scopes'           => ['read', 'réad'],
+                'user_id'          => '123',
+                'expire_time'      => time() + 3600,
+            ], JSON_THROW_ON_ERROR)),
+        ];
+
+        try {
+            $grant->respondToAccessTokenRequest(
+                (new ServerRequest())->withParsedBody($parameters),
+                new StubResponseType(),
+                new DateInterval('PT5M')
+            );
+            self::fail('The malformed scope was accepted');
+        } catch (OAuthServerException $e) {
+            self::assertSame('invalid_scope', $e->getErrorType());
+        }
+
+        // The refresh token was not used up, and still works for its other scopes
+        $responseType = new StubResponseType();
+        $grant->respondToAccessTokenRequest(
+            (new ServerRequest())->withParsedBody($parameters + ['scope' => 'read']),
+            $responseType,
+            new DateInterval('PT5M')
+        );
+
+        self::assertSame($accessToken, $responseType->getAccessToken());
+    }
+
     public function testRespondToRequestMissingOldToken(): void
     {
         $client = new ClientEntity();

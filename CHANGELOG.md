@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 - A confidential client that sends no secret, and a request whose `Authorization` header names no client, now get `invalid_client` (HTTP 401, code 4) instead of `invalid_request` (HTTP 400, code 3), and the `client.authentication.failed` event is emitted (Issue #792)
 - Requests that authenticate the client with both HTTP Basic and a `client_secret` in the body, or that name different clients in the two places, are refused with `invalid_request`. An unusable Basic header is refused with `invalid_client` instead of being ignored (Issue #889)
+- Scopes with characters that RFC 6749 section 3.3 does not allow are refused with `invalid_scope` before the scope repository is asked. This includes the scopes of authorization codes and refresh tokens that were issued earlier (Issue #956)
 
 ### Fixed
 

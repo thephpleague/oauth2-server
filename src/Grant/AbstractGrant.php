@@ -49,8 +49,10 @@ use function array_key_exists;
 use function base64_decode;
 use function bin2hex;
 use function explode;
+use function get_debug_type;
 use function in_array;
 use function is_string;
+use function preg_match;
 use function random_bytes;
 use function stripos;
 use function substr;
@@ -66,6 +68,11 @@ abstract class AbstractGrant implements GrantTypeInterface
     use CryptTrait;
 
     protected const SCOPE_DELIMITER_STRING = ' ';
+
+    /**
+     * The `scope-token` of RFC 6749, section 3.3.
+     */
+    private const SCOPE_TOKEN_PATTERN = '/^[\x21\x23-\x5B\x5D-\x7E]+$/D';
 
     protected const MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS = 10;
 
@@ -285,7 +292,7 @@ abstract class AbstractGrant implements GrantTypeInterface
     /**
      * Validate scopes in the request.
      *
-     * @param null|string|string[] $scopes
+     * @param null|string|array<array-key, mixed> $scopes
      *
      * @throws OAuthServerException
      *
@@ -302,6 +309,15 @@ abstract class AbstractGrant implements GrantTypeInterface
         $validScopes = [];
 
         foreach ($scopes as $scopeItem) {
+            if (is_string($scopeItem) === false) {
+                throw OAuthServerException::invalidScope(get_debug_type($scopeItem), $redirectUri);
+            }
+
+            // Do not leave this to the repository: a database may find "read" when it is asked for "réad"
+            if (preg_match(self::SCOPE_TOKEN_PATTERN, $scopeItem) !== 1) {
+                throw OAuthServerException::invalidScope($scopeItem, $redirectUri);
+            }
+
             $scope = $this->scopeRepository->getScopeEntityByIdentifier($scopeItem);
 
             if ($scope instanceof ScopeEntityInterface === false) {
