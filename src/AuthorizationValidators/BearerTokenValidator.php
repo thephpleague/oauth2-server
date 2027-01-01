@@ -61,7 +61,8 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
      * strings, so list every form that clients may request.
      *
      * Without this call the resources of a token are not checked, only exposed
-     * as the `oauth_resource_indicators` request attribute.
+     * as the `oauth_resource_indicators` request attribute. Publishing the
+     * identifier, e.g. in RFC 9728 metadata, does not make the server check it.
      *
      * @param string[] $resourceIdentifiers
      */
@@ -171,12 +172,10 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
             ->withAttribute('oauth_user_id', $claims->get('sub'))
             ->withAttribute('oauth_scopes', $claims->get('scopes'));
 
-        // RFC 8707: Attach resource indicators if present
-        if ($claims->has('resource')) {
-            $request = $request->withAttribute('oauth_resource_indicators', $resources);
-        }
-
-        return $request;
+        // RFC 8707: Attach resource indicators if present, and never keep those of something else
+        return $claims->has('resource')
+            ? $request->withAttribute('oauth_resource_indicators', $resources)
+            : $request->withoutAttribute('oauth_resource_indicators');
     }
 
     /**

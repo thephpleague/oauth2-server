@@ -256,6 +256,7 @@ class BearerTokenValidatorTest extends TestCase
         }
 
         $request = (new ServerRequest())
+            ->withAttribute('oauth_resource_indicators', ['https://stale.example.com/'])
             ->withHeader('authorization', 'Bearer ' . $builder->getToken(new Sha256(), $key)->toString());
 
         if (!$accepted) {
@@ -265,6 +266,7 @@ class BearerTokenValidatorTest extends TestCase
 
         $attribute = $validator->validateAuthorization($request)->getAttribute('oauth_resource_indicators');
 
+        // Without the claim, the value that was there before is gone
         self::assertSame($claim === null ? null : (array) $claim, $attribute);
     }
 
