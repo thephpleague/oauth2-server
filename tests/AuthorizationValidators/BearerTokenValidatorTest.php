@@ -14,16 +14,20 @@ use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
+use LeagueTests\Stubs\PemBundle;
+use LeagueTests\Stubs\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 use function base64_encode;
 use function file_get_contents;
+use function implode;
 use function json_encode;
 use function openssl_sign;
 use function rtrim;
 use function sprintf;
+use function str_starts_with;
 use function strtr;
 use function time;
 
@@ -281,6 +285,75 @@ class BearerTokenValidatorTest extends TestCase
         );
 
         self::assertSame('client-id', $request->getAttribute('oauth_client_id'));
+    }
+
+    /**
+     * OpenSSL must not see an encrypted private key when it looks for a public key, or it asks for the pass phrase.
+     */
+    public function testKeyFileWithBothParts(): void
+    {
+        $arguments = [];
+        $expected = [];
+
+        foreach (PemBundle::all() as $name => $bundle) {
+            // Only RSA keys are supported
+            if (str_starts_with($name, 'RSA')) {
+                $arguments[] = [$name, $bundle->contents];
+                $expected[] = $name . ': token-id';
+            }
+        }
+
+        $arguments[] = ['alone', PemBundle::export(PemBundle::newKey(), PemBundle::PASS_PHRASE)];
+        $expected[] = 'alone: Public key could not be read';
+
+        $output = Terminal::run(
+            <<<'PHP'
+                $repository = new class () implements League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface {
+                    public function getNewToken(
+                        League\OAuth2\Server\Entities\ClientEntityInterface $clientEntity,
+                        array $scopes,
+                        ?string $userIdentifier = null
+                    ): League\OAuth2\Server\Entities\AccessTokenEntityInterface {
+                        throw new LogicException();
+                    }
+
+                    public function persistNewAccessToken(
+                        League\OAuth2\Server\Entities\AccessTokenEntityInterface $accessTokenEntity
+                    ): void {
+                    }
+
+                    public function revokeAccessToken(string $tokenId): void
+                    {
+                    }
+
+                    public function isAccessTokenRevoked(string $tokenId): bool
+                    {
+                        return false;
+                    }
+                };
+                $request = (new Laminas\Diactoros\ServerRequest())->withHeader('authorization', 'Bearer ' . $argv[3]);
+
+                foreach (json_decode($argv[2], true) as [$name, $contents]) {
+                    try {
+                        $validator = new League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator($repository);
+                        $validator->setPublicKey(new LeagueTests\Stubs\CustomCryptKey($contents));
+                        $result = $validator->validateAuthorization($request)->getAttribute('oauth_access_token_id');
+                    } catch (LogicException $exception) {
+                        $result = $exception->getMessage();
+                    }
+
+                    echo $name, ': ', $result, "\n";
+                }
+                PHP,
+            json_encode($arguments, JSON_THROW_ON_ERROR),
+            self::signJwt(['aud' => 'client-id'])
+        );
+
+        if ($output === null) {
+            self::markTestSkipped('There is no terminal that OpenSSL could ask on');
+        }
+
+        self::assertSame(implode("\n", $expected), $output);
     }
 
     /**

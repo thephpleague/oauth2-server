@@ -108,12 +108,9 @@ class CryptKey implements CryptKeyInterface
     ): bool {
         $privateKey = openssl_pkey_get_private($contents, $passPhrase);
 
-        if ($privateKey === false && $this->containsPrivateKey($contents)) {
-            // OpenSSL would ask for the pass phrase on the terminal if it looked for a public key in here
-            return false;
-        }
-
-        $key = $privateKey instanceof OpenSSLAsymmetricKey ? $privateKey : openssl_pkey_get_public($contents);
+        $key = $privateKey instanceof OpenSSLAsymmetricKey
+            ? $privateKey
+            : openssl_pkey_get_public(PublicKeyPem::fromContents($contents));
 
         if ($key === false) {
             return false;

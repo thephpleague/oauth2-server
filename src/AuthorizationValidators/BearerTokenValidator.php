@@ -26,7 +26,9 @@ use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\CryptTrait;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\PublicKeyPem;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
+use LogicException;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
@@ -79,6 +81,12 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
 
         if ($publicKeyContents === '') {
             throw new RuntimeException('Public key is empty');
+        }
+
+        $publicKeyContents = PublicKeyPem::fromContents($publicKeyContents);
+
+        if ($publicKeyContents === '') {
+            throw new LogicException('Public key could not be read');
         }
 
         $this->jwtConfiguration = $this->jwtConfiguration->withValidationConstraints(

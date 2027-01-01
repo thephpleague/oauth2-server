@@ -5,19 +5,24 @@ declare(strict_types=1);
 namespace LeagueTests\Utils;
 
 use League\OAuth2\Server\CryptKey;
+use LeagueTests\Stubs\PemBundle;
+use LeagueTests\Stubs\Terminal;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Throwable;
 
+use function array_push;
 use function bin2hex;
 use function chdir;
 use function chmod;
 use function copy;
 use function file_get_contents;
 use function getcwd;
+use function implode;
 use function ini_set;
 use function is_string;
+use function json_encode;
 use function mkdir;
 use function openssl_pkey_export;
 use function openssl_pkey_new;
@@ -173,8 +178,6 @@ class CryptKeyTest extends TestCase
             'missing pass phrase'    => [$encryptedKey, null],
             'truncated key'          => [substr($privateKey, 0, -60), null],
             'file prefix before key' => ['file://' . $privateKey, null],
-            // The public key must not be used in place of the private key that was asked for
-            'locked private key next to a public key' => [$encryptedKey . self::getStub('public.key'), 'wrong'],
         ];
     }
 
@@ -249,6 +252,43 @@ class CryptKeyTest extends TestCase
     }
 
     /**
+     * OpenSSL must not see an encrypted private key when it looks for a public key, or it asks for the pass phrase.
+     */
+    public function testEncryptedPrivateKeyNextToThePublicKey(): void
+    {
+        $privateKey = PemBundle::export(PemBundle::newKey(), PemBundle::PASS_PHRASE);
+        $arguments = [[$privateKey, null], [$privateKey, 'wrong']];
+        $expected = ['Invalid key supplied', 'Invalid key supplied'];
+
+        foreach (PemBundle::all() as $bundle) {
+            if ($bundle->isEncrypted) {
+                array_push($arguments, [$bundle->contents, null], [$bundle->contents, 'wrong']);
+                array_push($expected, 'accepted', 'accepted');
+            }
+        }
+
+        $output = Terminal::run(
+            <<<'PHP'
+                foreach (json_decode($argv[2], true) as [$contents, $passPhrase]) {
+                    try {
+                        new League\OAuth2\Server\CryptKey($contents, $passPhrase);
+                        echo "accepted\n";
+                    } catch (LogicException $exception) {
+                        echo $exception->getMessage(), "\n";
+                    }
+                }
+                PHP,
+            json_encode($arguments, JSON_THROW_ON_ERROR)
+        );
+
+        if ($output === null) {
+            self::markTestSkipped('There is no terminal that OpenSSL could ask on');
+        }
+
+        self::assertSame(implode("\n", $expected), $output);
+    }
+
+    /**
      * @return array<string, array{string, int, ?string}>
      */
     public static function keyPermissionsProvider(): array
@@ -256,6 +296,7 @@ class CryptKeyTest extends TestCase
         return [
             'public key, world readable'           => ['public.key', 0644, null],
             'public key, world readable, no write' => ['public.key', 0444, null],
+            'public key, group writable'           => ['public.key', 0664, null],
             'public key, owner only'               => ['public.key', 0600, null],
             'public key, world writable'           => ['public.key', 0666, 'changing to 644 instead of 666'],
             'public key, only world writable'      => ['public.key', 0602, 'changing to 644 instead of 602'],
