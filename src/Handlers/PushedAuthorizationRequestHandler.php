@@ -114,6 +114,9 @@ final class PushedAuthorizationRequestHandler
     ): ResponseInterface {
         if ($request->getMethod() !== 'POST') {
             throw new class ('The request method must be POST.', 3, 'invalid_request', 405) extends OAuthServerException {
+                /**
+                 * @return array<string, string>
+                 */
                 public function getHttpHeaders(): array
                 {
                     // Required with this status code (RFC 9110 section 15.5.6)
