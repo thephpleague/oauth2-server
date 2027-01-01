@@ -309,6 +309,7 @@ class ClientAssertionValidatorTest extends TestCase
         $jwt = self::createAssertion(['exp' => self::NOW + 10.2]);
         $this->assertAccepted($jwt);
 
+        // A minute longer, for an assertion that expires before it is claimed, and for the clock of the storage
         foreach ($this->repository->claimed as $expiresAt) {
             self::assertSame(self::NOW + 71 + 60, $expiresAt->getTimestamp());
         }

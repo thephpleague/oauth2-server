@@ -23,7 +23,8 @@ use function is_string;
 use function preg_match;
 
 /**
- * Client authentication with a signed JWT, for classes that have getClientEntityOrFail() and an event emitter.
+ * Client authentication with a signed JWT, for classes that have a client repository, getClientEntityOrFail() and an event
+ * emitter.
  */
 trait ClientAssertionTrait
 {
@@ -40,6 +41,9 @@ trait ClientAssertionTrait
      * An assertion that cannot be used is never ignored, whether it is invalid, sent along with another authentication
      * method, or not supported because there is no validator. If this returns null, call
      * {@see assertNoClientAssertionRequired()} once the client is known.
+     *
+     * Until the signature has been verified, all errors look the same to the client. Otherwise anyone could find out
+     * which clients exist and how they authenticate. Call getPrevious() on the exception to get the reason.
      *
      * @throws OAuthServerException
      *
@@ -89,11 +93,15 @@ trait ClientAssertionTrait
             throw $this->clientAssertionFailed($request, $exception);
         }
 
-        // The attribute tells that the client is not identified without authentication, clients cannot set it
-        $client = $this->getClientEntityOrFail(
-            $assertion->clientId,
-            $request->withAttribute(ClientAssertion::class, $assertion)
-        );
+        try {
+            // The attribute tells that the client is not identified without authentication, clients cannot set it
+            $client = $this->getClientEntityOrFail(
+                $assertion->clientId,
+                $request->withAttribute(ClientAssertion::class, $assertion)
+            );
+        } catch (OAuthServerException $exception) {
+            throw $this->hideFromOthers($exception, $assertion, $this->clientAssertionValidator, $request);
+        }
 
         try {
             $this->clientAssertionValidator->authenticate($assertion, $client);
@@ -102,6 +110,37 @@ trait ClientAssertionTrait
         }
 
         return $client;
+    }
+
+    /**
+     * An error about a client, such as `unauthorized_client`, is only for the client itself. Everybody else is told that
+     * the authentication failed.
+     *
+     * @param OAuthServerException $exception What getClientEntityOrFail() has thrown
+     */
+    private function hideFromOthers(
+        OAuthServerException $exception,
+        ClientAssertion $assertion,
+        ClientAssertionValidator $clientAssertionValidator,
+        ServerRequestInterface $request
+    ): OAuthServerException {
+        $client = $this->clientRepository->getClientEntity($assertion->clientId);
+
+        if ($client === null) {
+            // getClientEntityOrFail() has emitted the event
+            return self::createInvalidClientError(
+                $request,
+                new InvalidClientAssertionException('The client in the client assertion does not exist', 0, $exception)
+            );
+        }
+
+        try {
+            $clientAssertionValidator->verify($assertion, $client);
+        } catch (InvalidClientAssertionException $reason) {
+            return $this->clientAssertionFailed($request, $reason);
+        }
+
+        return $exception;
     }
 
     /**
@@ -128,13 +167,20 @@ trait ClientAssertionTrait
     ): OAuthServerException {
         $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
 
+        return self::createInvalidClientError($request, $reason);
+    }
+
+    private static function createInvalidClientError(
+        ServerRequestInterface $request,
+        InvalidClientAssertionException $reason
+    ): OAuthServerException {
         $error = OAuthServerException::invalidClient($request);
         $exception = new OAuthServerException(
             $error->getMessage(),
             $error->getCode(),
             $error->getErrorType(),
             $error->getHttpStatusCode(),
-            $reason->getMessage(),
+            null,
             null,
             $reason
         );

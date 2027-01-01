@@ -234,6 +234,13 @@ class AuthorizationServer implements EmitterAwareInterface
      * Let clients authenticate with a JWT that they sign with their private key (`private_key_jwt`, RFC 7523). This is
      * for clients that implement ClientAssertionEntityInterface, for all grants, in any order with enableGrantType().
      *
+     * If the authentication fails, the client only learns that it did, so that nobody can find out which clients exist.
+     * The reason is in the previous exception. Log it to help the developers of a client:
+     *
+     *     catch (OAuthServerException $exception) {
+     *         $logger->info($exception->getMessage(), ['reason' => $exception->getPrevious()?->getMessage()]);
+     *     }
+     *
      * @throws LogicException If a grant does not support it
      */
     public function setClientAssertionValidator(ClientAssertionValidator $clientAssertionValidator): void

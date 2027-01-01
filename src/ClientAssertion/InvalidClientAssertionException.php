@@ -15,8 +15,8 @@ namespace League\OAuth2\Server\ClientAssertion;
 use RuntimeException;
 
 /**
- * Says why an assertion was rejected. Becomes the hint of an `invalid_client` error, so the message must not repeat
- * anything of the request.
+ * Says why an assertion was rejected. This is the previous exception of an `invalid_client` error, which itself says
+ * nothing about the reason. It may end up in a log, so the message must not repeat anything of the request.
  *
  * @internal
  */
