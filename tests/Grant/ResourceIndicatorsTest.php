@@ -38,8 +38,10 @@ use League\OAuth2\Server\Repositories\UserRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenResourcesEvent;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
+use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\AbstractResponseType;
 use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
+use League\OAuth2\Server\ResponseTypes\RedirectResponse;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\AuthCodeEntity;
@@ -843,6 +845,164 @@ class ResourceIndicatorsTest extends TestCase
             self::REDIRECT_URI . '?state=xyz&error=invalid_target&',
             $exception->generateHttpResponse(new Response())->getHeaderLine('Location')
         );
+    }
+
+    /**
+     * A grant that builds its own authorization code, like those that add a nonce for OpenID Connect.
+     *
+     * @param array<string, mixed>|null $resources The `resources` member, or null to do it right
+     */
+    private function createCustomCodeGrant(?array $resources): AuthCodeGrant
+    {
+        $authCodes = $this->createMock(AuthCodeRepositoryInterface::class);
+        $authCodes->method('getNewAuthCode')->willReturnCallback(static fn () => new AuthCodeEntity());
+        $refreshTokens = $this->createMock(RefreshTokenRepositoryInterface::class);
+
+        return new class ($authCodes, $refreshTokens, $resources) extends AuthCodeGrant {
+            /**
+             * @param array<string, mixed>|null $resources
+             */
+            public function __construct(
+                AuthCodeRepositoryInterface $authCodes,
+                RefreshTokenRepositoryInterface $refreshTokens,
+                private ?array $resources
+            ) {
+                parent::__construct($authCodes, $refreshTokens, new DateInterval('PT10M'));
+            }
+
+            public function completeAuthorizationRequest(AuthorizationRequestInterface $authorizationRequest): ResponseTypeInterface
+            {
+                // Other data is none of the business of the library
+                $this->encrypt('nonce');
+                $this->encrypt('{"nonce":"nonce"}');
+
+                $code = $this->issueAuthCode(
+                    new DateInterval('PT10M'),
+                    $authorizationRequest->getClient(),
+                    '123',
+                    $authorizationRequest->getRedirectUri()
+                );
+                $response = new RedirectResponse();
+                $response->setRedirectUri($this->makeRedirectUri((string) $authorizationRequest->getRedirectUri(), [
+                    'code' => $this->encrypt(json_encode([
+                        'client_id'    => $code->getClient()->getIdentifier(),
+                        'redirect_uri' => $code->getRedirectUri(),
+                        'auth_code_id' => $code->getIdentifier(),
+                        'scopes'       => [],
+                        'user_id'      => $code->getUserIdentifier(),
+                        'expire_time'  => time() + 600,
+                        'nonce'        => 'nonce',
+                        ...$this->resources ?? ['resources' => $this->getAuthorizedResources($authorizationRequest)],
+                    ], JSON_THROW_ON_ERROR)),
+                ]));
+
+                return $response;
+            }
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $resources
+     */
+    #[TestWith([[]])]
+    #[TestWith([['resources' => null]])]
+    #[TestWith([['resources' => []]])]
+    #[TestWith([['resources' => self::A]])]
+    #[TestWith([['resources' => [[self::A]]]])]
+    #[TestWith([['resources' => [self::A, self::B]]])]
+    public function testCustomCodeCannotLoseItsResources(array $resources): void
+    {
+        $server = $this->createServer();
+        $server->enableGrantType($this->createCustomCodeGrant($resources));
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('getAuthorizedResources()');
+
+        $this->authorize($server, [self::A]);
+    }
+
+    public function testCustomCodeKeepsItsResources(): void
+    {
+        $server = $this->createServer();
+        $server->enableGrantType($this->createCustomCodeGrant(null));
+
+        self::assertSame([self::A], $this->resourcesOf(
+            $this->requestToken($server, $this->codeExchange($this->authorize($server, [self::A])))
+        ));
+
+        // Without resources there is nothing to lose, so older code keeps working
+        $server->enableGrantType($this->createCustomCodeGrant([]));
+
+        self::assertNull($this->resourcesOf(
+            $this->requestToken($server, $this->codeExchange($this->authorize($server, [])))
+        ));
+    }
+
+    public function testCustomImplicitGrantCannotLoseTheResources(): void
+    {
+        $server = $this->createServer();
+        $server->enableGrantType(new class (new DateInterval('PT10M')) extends ImplicitGrant {
+            public function completeAuthorizationRequest(AuthorizationRequestInterface $authorizationRequest): ResponseTypeInterface
+            {
+                $accessToken = $this->issueAccessToken(new DateInterval('PT10M'), $authorizationRequest->getClient(), '123');
+                $response = new RedirectResponse();
+                $response->setRedirectUri($this->makeRedirectUri(
+                    (string) $authorizationRequest->getRedirectUri(),
+                    ['access_token' => $accessToken->toString()],
+                    '#'
+                ));
+
+                return $response;
+            }
+        });
+        $complete = function (string $resource) use ($server): mixed {
+            $authRequest = $server->validateAuthorizationRequest($this->authorizationRequest('token', $resource));
+            $location = $server->completeAuthorizationRequest($authRequest, new Response())->getHeaderLine('Location');
+            parse_str((string) parse_url($location, PHP_URL_FRAGMENT), $response);
+
+            return $this->resourcesOf($response);
+        };
+
+        self::assertNull($complete(''));
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('issueResourceRestrictedAccessToken()');
+
+        $complete(self::A);
+    }
+
+    public function testCustomResponseCannotLoseTheResources(): void
+    {
+        $createResponse = static fn (bool $withResources): BearerTokenResponse => new class ($withResources) extends BearerTokenResponse {
+            public function __construct(private bool $withResources)
+            {
+            }
+
+            public function generateHttpResponse(ResponseInterface $response): ResponseInterface
+            {
+                $response->getBody()->write(json_encode([
+                    'access_token'  => $this->accessToken->toString(),
+                    'refresh_token' => $this->encrypt(json_encode([
+                        'refresh_token_id' => 'a',
+                        ...($this->withResources ? ['resources' => $this->getRefreshTokenResources()] : []),
+                    ], JSON_THROW_ON_ERROR)),
+                ], JSON_THROW_ON_ERROR));
+
+                return $response;
+            }
+        };
+        $body = ['grant_type' => 'password', 'username' => 'u', 'password' => 'p'];
+
+        self::assertNull($this->resourcesOf($this->requestToken($this->createServer($createResponse(false)), $body)));
+
+        $body['resource'] = self::A;
+        $response = $this->requestToken($this->createServer($createResponse(true)), $body);
+        self::assertSame([self::A], $this->refreshTokenPayload($response)['resources'] ?? null);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('getRefreshTokenResources()');
+
+        $this->requestToken($this->createServer($createResponse(false)), $body);
     }
 
     public function testApplicationCannotAccidentallyLiftTheRestriction(): void

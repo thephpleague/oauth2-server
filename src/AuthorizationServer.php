@@ -17,6 +17,7 @@ use Defuse\Crypto\Key;
 use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Grant\AbstractAuthorizeGrant;
 use League\OAuth2\Server\Grant\GrantTypeInterface;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
@@ -133,8 +134,14 @@ class AuthorizationServer implements EmitterAwareInterface
         AuthorizationRequestInterface $authRequest,
         ResponseInterface $response
     ): ResponseInterface {
+        $grantType = $this->enabledGrantTypes[$authRequest->getGrantTypeId()];
+
         // A copy, see respondToAccessTokenRequest()
-        return (clone $this->enabledGrantTypes[$authRequest->getGrantTypeId()])
+        $grantType = $grantType instanceof AbstractAuthorizeGrant
+            ? $grantType->withAuthorizationRequest($authRequest)
+            : clone $grantType;
+
+        return $grantType
             ->completeAuthorizationRequest($authRequest)
             ->generateHttpResponse($response);
     }

@@ -21,6 +21,8 @@ use Psr\Http\Message\ResponseInterface;
 use SensitiveParameter;
 
 use function array_merge;
+use function is_array;
+use function json_decode;
 use function json_encode;
 use function time;
 
@@ -94,7 +96,8 @@ class BearerTokenResponse extends AbstractResponseType implements GrantedResourc
     /**
      * The resources to store in the refresh token. A subclass that builds its
      * own refresh token payload must add them as `resources` unless the list is
-     * empty, or the next access token will not be restricted.
+     * empty. Otherwise a LogicException is thrown, because the next access token
+     * would not be restricted.
      *
      * A custom grant may restrict the access token without handing over the
      * granted resources. The refresh token must not be wider then.
@@ -108,6 +111,29 @@ class BearerTokenResponse extends AbstractResponseType implements GrantedResourc
         }
 
         return $this->accessToken instanceof ResourceRestrictedTokenInterface ? $this->accessToken->getResources() : [];
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * @throws LogicException Also if this is a refresh token that lost its resources
+     */
+    protected function encrypt(string $unencryptedData): string
+    {
+        $payload = json_decode($unencryptedData, true);
+
+        if (is_array($payload) && isset($payload['refresh_token_id'])) {
+            $resources = $this->getRefreshTokenResources();
+
+            if ($resources !== [] && ($payload['resources'] ?? []) !== $resources) {
+                throw new LogicException(
+                    'The refresh token must keep the resources of the grant. Add getRefreshTokenResources() to its'
+                    . ' payload as `resources`'
+                );
+            }
+        }
+
+        return parent::encrypt($unencryptedData);
     }
 
     /**
