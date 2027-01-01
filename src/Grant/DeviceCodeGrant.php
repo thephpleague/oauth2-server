@@ -76,17 +76,7 @@ class DeviceCodeGrant extends AbstractGrant
      */
     public function respondToDeviceAuthorizationRequest(ServerRequestInterface $request): DeviceCodeResponse
     {
-        $clientId = $this->getRequestParameter(
-            'client_id',
-            $request,
-            $this->getServerParameter('PHP_AUTH_USER', $request)
-        );
-
-        if ($clientId === null) {
-            throw OAuthServerException::invalidRequest('client_id');
-        }
-
-        $client = $this->getClientEntityOrFail($clientId, $request);
+        $client = $this->validateClientAssertion($request) ?? $this->identifyClient($request);
 
         $scopes = $this->validateScopes($this->getRequestParameter('scope', $request, $this->defaultScope));
 
@@ -110,6 +100,27 @@ class DeviceCodeGrant extends AbstractGrant
         $response->setDeviceCodeEntity($deviceCodeEntity);
 
         return $response;
+    }
+
+    /**
+     * @throws OAuthServerException
+     */
+    private function identifyClient(ServerRequestInterface $request): ClientEntityInterface
+    {
+        $clientId = $this->getRequestParameter(
+            'client_id',
+            $request,
+            $this->getServerParameter('PHP_AUTH_USER', $request)
+        );
+
+        if ($clientId === null) {
+            throw OAuthServerException::invalidRequest('client_id');
+        }
+
+        $client = $this->getClientEntityOrFail($clientId, $request);
+        $this->assertNoClientAssertionRequired($client, $request);
+
+        return $client;
     }
 
     /**

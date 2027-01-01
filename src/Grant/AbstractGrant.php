@@ -19,6 +19,8 @@ use DateTimeImmutable;
 use DomainException;
 use Error;
 use Exception;
+use League\OAuth2\Server\ClientAssertion\ClientAssertionAwareInterface;
+use League\OAuth2\Server\ClientAssertion\ClientAssertionTrait;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\CryptTrait;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
@@ -57,8 +59,9 @@ use function trim;
 /**
  * Abstract grant class.
  */
-abstract class AbstractGrant implements GrantTypeInterface
+abstract class AbstractGrant implements GrantTypeInterface, ClientAssertionAwareInterface
 {
+    use ClientAssertionTrait;
     use EmitterAwarePolyfill;
     use CryptTrait;
 
@@ -149,9 +152,16 @@ abstract class AbstractGrant implements GrantTypeInterface
      */
     protected function validateClient(ServerRequestInterface $request): ClientEntityInterface
     {
+        $client = $this->validateClientAssertion($request);
+
+        if ($client !== null) {
+            return $client;
+        }
+
         [$clientId, $clientSecret] = $this->getClientCredentials($request);
 
         $client = $this->getClientEntityOrFail($clientId, $request);
+        $this->assertNoClientAssertionRequired($client, $request);
 
         if ($client->isConfidential()) {
             if ($clientSecret === '') {
