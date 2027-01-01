@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Token exchange (RFC 8693) with the `TokenExchangeGrant`. The application decides with a `TokenExchangePolicyInterface` which tokens can be exchanged
+- `IssuedAccessTokenValidator` and the `TokenValidatorInterface` to validate the tokens that are exchanged
+- Optional `DelegatedTokenInterface` and `DelegatedTokenTrait` for access token entities, which add the `act` claim to access tokens. `BearerTokenValidator` passes the claim on as the `oauth_actor` request attribute
+- Optional `ResourceRestrictedTokenInterface` and `ResourceRestrictedTokenTrait` for access token entities, which add the `resource` claim to access tokens
+- `OAuthServerException::invalidTarget()`, which responds with the `invalid_target` error
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
