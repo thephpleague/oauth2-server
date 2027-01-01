@@ -92,12 +92,16 @@ class BearerTokenResponse extends AbstractResponseType implements GrantedResourc
     }
 
     /**
+     * The resources to store in the refresh token. A subclass that builds its
+     * own refresh token payload must add them as `resources` unless the list is
+     * empty, or the next access token will not be restricted.
+     *
      * A custom grant may restrict the access token without handing over the
      * granted resources. The refresh token must not be wider then.
      *
      * @return list<non-empty-string>
      */
-    private function getRefreshTokenResources(): array
+    protected function getRefreshTokenResources(): array
     {
         if ($this->grantedResources !== null) {
             return $this->grantedResources;

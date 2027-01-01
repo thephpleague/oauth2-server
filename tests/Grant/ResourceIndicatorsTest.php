@@ -16,6 +16,9 @@ use Lcobucci\JWT\UnencryptedToken;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
+use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\ClientCredentialsGrant;
@@ -55,6 +58,7 @@ use function array_filter;
 use function array_keys;
 use function array_map;
 use function http_build_query;
+use function implode;
 use function is_string;
 use function json_decode;
 use function json_encode;
@@ -187,6 +191,82 @@ class ResourceIndicatorsTest extends TestCase
         } catch (LogicException) {
             self::assertSame(0, $this->persistedAccessTokens);
         }
+    }
+
+    public function testUnsupportedAccessTokenEntityFailsBeforeConsent(): void
+    {
+        $this->accessTokenClass = AccessTokenEntity::class;
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage(ResourceRestrictedTokenInterface::class);
+
+        $this->createServer()->validateAuthorizationRequest($this->authorizationRequest('code', [self::A]));
+    }
+
+    public function testUnsupportedAccessTokenEntityDoesNotUseUpTheRefreshToken(): void
+    {
+        $this->accessTokenClass = AccessTokenEntity::class;
+        $server = $this->createServer();
+        $this->listen($server, static function (RequestAccessTokenResourcesEvent $event): void {
+            $event->setResources([self::A]);
+        });
+
+        try {
+            $this->requestToken($server, [
+                'grant_type'    => 'refresh_token',
+                'refresh_token' => $this->encryptedRefreshToken([]),
+            ]);
+            self::fail('The resource was ignored');
+        } catch (LogicException) {
+            self::assertSame([], $this->revoked);
+        }
+    }
+
+    public function testNumberOfResourcesIsLimited(): void
+    {
+        $server = $this->createServer();
+        $resources = [];
+
+        for ($i = 0; $i < 51; $i++) {
+            $resources[] = self::A . $i;
+        }
+
+        $exception = $this->assertInvalidTarget($server, ['grant_type' => 'client_credentials', 'resource' => $resources]);
+        self::assertSame('Too many resource indicators', $exception->getHint());
+
+        // PHP drops all but the last of these, but they are restored from the raw body
+        $body = (new StreamFactory())->createStream('resource=' . implode('&resource=', $resources));
+        $request = $this->tokenRequest(['grant_type' => 'client_credentials', 'resource' => self::A . 50])
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody($body);
+
+        $this->expectExceptionObject(OAuthServerException::invalidTarget('Too many resource indicators'));
+
+        $server->respondToAccessTokenRequest($request, new Response());
+    }
+
+    public function testOverrideOfIssueAccessTokenAppliesToResources(): void
+    {
+        $grant = new class () extends ClientCredentialsGrant {
+            /**
+             * @param ScopeEntityInterface[] $scopes
+             */
+            protected function issueAccessToken(
+                DateInterval $accessTokenTTL,
+                ClientEntityInterface $client,
+                ?string $userIdentifier,
+                array $scopes = []
+            ): AccessTokenEntityInterface {
+                return parent::issueAccessToken(new DateInterval('PT1M'), $client, $userIdentifier, $scopes);
+            }
+        };
+        $server = $this->createServer();
+        $server->enableGrantType($grant, new DateInterval('P1D'));
+
+        $response = $this->requestToken($server, ['grant_type' => 'client_credentials', 'resource' => self::A]);
+
+        self::assertLessThanOrEqual(60, $response['expires_in']);
+        self::assertSame([self::A], $this->resourcesOf($response));
     }
 
     public function testFullCodeFlow(): void

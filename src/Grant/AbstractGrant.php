@@ -82,6 +82,11 @@ abstract class AbstractGrant implements GrantTypeInterface
 
     protected const MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS = 10;
 
+    /**
+     * Repeated parameters are read from the raw request, where the max_input_vars setting of PHP does not apply.
+     */
+    protected const MAX_RESOURCE_INDICATORS = 50;
+
     protected ClientRepositoryInterface $clientRepository;
 
     protected AccessTokenRepositoryInterface $accessTokenRepository;
@@ -101,6 +106,13 @@ abstract class AbstractGrant implements GrantTypeInterface
     protected string $defaultScope;
 
     protected bool $revokeRefreshTokens = true;
+
+    /**
+     * The RFC 8707 resources of the access token that is being issued.
+     *
+     * @var list<non-empty-string>
+     */
+    private array $accessTokenResources = [];
 
     public function setClientRepository(ClientRepositoryInterface $clientRepository): void
     {
@@ -380,6 +392,11 @@ abstract class AbstractGrant implements GrantTypeInterface
             throw OAuthServerException::invalidTarget('None of the requested resources is allowed', $redirectUri);
         }
 
+        // Find out now, before the user is asked for consent and before a code or refresh token is used up
+        if ($resolved !== []) {
+            $this->requireResourceSupport($this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier));
+        }
+
         return $resolved;
     }
 
@@ -455,23 +472,36 @@ abstract class AbstractGrant implements GrantTypeInterface
         array $scopes,
         array $resources
     ): AccessTokenEntityInterface {
-        if ($resources === []) {
-            return $this->issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+        // An override of issueAccessToken() has to be called for these tokens too
+        $this->accessTokenResources = $resources;
+
+        try {
+            $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+        } finally {
+            $this->accessTokenResources = [];
         }
 
-        $accessToken = $this->buildAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+        if ($resources !== []) {
+            $issued = $accessToken instanceof ResourceRestrictedTokenInterface ? $accessToken->getResources() : [];
 
-        if (!$accessToken instanceof ResourceRestrictedTokenInterface) {
-            throw new LogicException(
-                'The access token entity must implement '
-                . ResourceRestrictedTokenInterface::class
-                . ' to support RFC 8707 resource indicators.'
-            );
+            if ($issued === [] || array_diff($issued, $resources) !== []) {
+                throw new LogicException('An override of issueAccessToken() must keep the resources of the access token');
+            }
         }
 
-        $accessToken->setResources($resources);
+        return $accessToken;
+    }
 
-        return $this->persistAccessToken($accessToken);
+    /**
+     * @throws LogicException When the access token entity cannot carry RFC 8707 resources
+     */
+    private function requireResourceSupport(AccessTokenEntityInterface $accessToken): ResourceRestrictedTokenInterface
+    {
+        return $accessToken instanceof ResourceRestrictedTokenInterface ? $accessToken : throw new LogicException(
+            'The access token entity must implement '
+            . ResourceRestrictedTokenInterface::class
+            . ' to support RFC 8707 resource indicators.'
+        );
     }
 
     /**
@@ -489,6 +519,10 @@ abstract class AbstractGrant implements GrantTypeInterface
     {
         if ($raw === null || $raw === '') {
             return [];
+        }
+
+        if (is_array($raw) && count($raw) > static::MAX_RESOURCE_INDICATORS) {
+            throw OAuthServerException::invalidTarget('Too many resource indicators', $redirectUri);
         }
 
         $resources = [];
@@ -795,39 +829,15 @@ abstract class AbstractGrant implements GrantTypeInterface
         string|null $userIdentifier,
         array $scopes = []
     ): AccessTokenEntityInterface {
-        return $this->persistAccessToken(
-            $this->buildAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes)
-        );
-    }
+        $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
-    /**
-     * Build an access token entity without persisting it.
-     *
-     * @param ScopeEntityInterface[] $scopes
-     */
-    private function buildAccessToken(
-        DateInterval $accessTokenTTL,
-        ClientEntityInterface $client,
-        string|null $userIdentifier,
-        array $scopes = []
-    ): AccessTokenEntityInterface {
         $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
         $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
 
-        return $accessToken;
-    }
-
-    /**
-     * Persist a fully configured access token entity, retrying on unique
-     * identifier collisions.
-     *
-     * @throws OAuthServerException
-     * @throws UniqueTokenIdentifierConstraintViolationException
-     */
-    private function persistAccessToken(AccessTokenEntityInterface $accessToken): AccessTokenEntityInterface
-    {
-        $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
+        if ($this->accessTokenResources !== []) {
+            $this->requireResourceSupport($accessToken)->setResources($this->accessTokenResources);
+        }
 
         while ($maxGenerationAttempts-- > 0) {
             $accessToken->setIdentifier($this->generateUniqueIdentifier());
