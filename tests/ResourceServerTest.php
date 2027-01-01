@@ -185,6 +185,13 @@ class ResourceServerTest extends TestCase
             'Bearer realm="api", error="invalid_request", ',
             $exception->getHttpHeaders()['WWW-Authenticate']
         );
+
+        $original = new OAuthServerException('message', 100, 'access_denied', 400);
+        $server = $this->createServer($original);
+        $server->setBearerChallenge(new BearerChallenge('api'));
+
+        self::assertSame($original, $this->reject($server, $this->bearerRequest()));
+        self::assertSame('Bearer realm="api"', $original->getHttpHeaders()['WWW-Authenticate']);
     }
 
     public function testCustomErrorIsKept(): void
