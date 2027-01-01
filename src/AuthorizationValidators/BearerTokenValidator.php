@@ -131,6 +131,11 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
             throw OAuthServerException::accessDenied('Access token has been revoked');
         }
 
+        // The party that acts for the user (RFC 8693, section 4.1). Nested actors must not be used for access control.
+        $request = $claims->has('act')
+            ? $request->withAttribute('oauth_actor', $claims->get('act'))
+            : $request->withoutAttribute('oauth_actor');
+
         // Return the request with additional attributes
         return $request
             ->withAttribute('oauth_access_token_id', $claims->get('jti'))
