@@ -14,7 +14,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Changed
 
 - `AuthorizationServer` and `ResourceServer` now throw a `LogicException` in the constructor if JWTs can't be signed or verified with the key, for example because of an unsupported curve or an RSA key with less than 2048 bits. Before, the first request failed, after the access token was stored (Issue #1291)
-- Require `lcobucci/jwt` 5.6.3, because older versions raise a `TypeError` for some malformed ECDSA signatures (Issue #1291)
+- Require `lcobucci/jwt` 5.6.3, or 5.7.1. Versions before 5.6.2 raise a `TypeError` for some malformed ECDSA signatures, and 5.7.0 and versions before 5.6.3 accept tokens with a critical header extension that they don't support (Issue #1291)
+
+### Fixed
+
+- If the file of the public key also has an encrypted private key, OpenSSL no longer asks for the pass phrase on the terminal when an access token is verified (Issue #1291)
 
 ## [9.5.0] - 2026-11-20
 
