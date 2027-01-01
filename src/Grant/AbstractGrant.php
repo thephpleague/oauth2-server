@@ -425,6 +425,7 @@ abstract class AbstractGrant implements GrantTypeInterface
         $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
         $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
+        $this->prepareAccessToken($accessToken);
 
         while ($maxGenerationAttempts-- > 0) {
             $accessToken->setIdentifier($this->generateUniqueIdentifier());
@@ -441,6 +442,15 @@ abstract class AbstractGrant implements GrantTypeInterface
 
         // This should never be hit. It is here to work around a PHPStan false error
         return $accessToken;
+    }
+
+    /**
+     * Change a new access token before it is persisted. Does nothing by default.
+     *
+     * @throws OAuthServerException
+     */
+    protected function prepareAccessToken(AccessTokenEntityInterface $accessToken): void
+    {
     }
 
     /**

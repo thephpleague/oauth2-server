@@ -15,16 +15,29 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\ResponseTypes;
 
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use SensitiveParameter;
 
+use function array_map;
 use function array_merge;
+use function implode;
 use function json_encode;
 use function time;
 
-class BearerTokenResponse extends AbstractResponseType
+class BearerTokenResponse extends AbstractResponseType implements IssuedTokenTypeAwareInterface
 {
+    private ?string $issuedTokenType = null;
+
+    /**
+     * {@inheritdoc}
+     */
+    public function setIssuedTokenType(string $issuedTokenType): void
+    {
+        $this->issuedTokenType = $issuedTokenType;
+    }
+
     public function generateHttpResponse(ResponseInterface $response): ResponseInterface
     {
         $expireDateTime = $this->accessToken->getExpiryDateTime()->getTimestamp();
@@ -50,6 +63,19 @@ class BearerTokenResponse extends AbstractResponseType
             }
 
             $responseParams['refresh_token'] = $this->encrypt($refreshTokenPayload);
+        }
+
+        if ($this->issuedTokenType !== null) {
+            $responseParams['issued_token_type'] = $this->issuedTokenType;
+
+            $scopes = array_map(
+                static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(),
+                $this->accessToken->getScopes()
+            );
+
+            if ($scopes !== []) {
+                $responseParams['scope'] = implode(' ', $scopes);
+            }
         }
 
         $responseParams = json_encode(array_merge($this->getExtraParams($this->accessToken), $responseParams));
