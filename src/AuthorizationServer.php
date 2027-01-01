@@ -169,6 +169,9 @@ class AuthorizationServer implements EmitterAwareInterface
      *
      * The exceptions never contain a redirect: always return their response to the client.
      *
+     * Limit the rate of this endpoint. Each request stores up to 64 KiB, and a public client is only identified, so anyone
+     * who knows its identifier can send them.
+     *
      * @throws OAuthServerException
      */
     public function respondToPushedAuthorizationRequest(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
