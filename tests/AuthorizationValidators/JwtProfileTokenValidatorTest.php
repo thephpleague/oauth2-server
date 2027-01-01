@@ -81,6 +81,13 @@ class JwtProfileTokenValidatorTest extends TestCase
         self::assertSame([], $this->validate($this->sign($this->claims(['scope' => ''])))->getAttribute('oauth_scopes'));
     }
 
+    public function testAdditionalSpacesInTheScopeAreIgnored(): void
+    {
+        $request = $this->validate($this->sign($this->claims(['scope' => ' read  write '])));
+
+        self::assertSame(['read', 'write'], $request->getAttribute('oauth_scopes'));
+    }
+
     public function testBearerSchemeIsCaseInsensitive(): void
     {
         $request = (new ServerRequest())->withHeader('authorization', 'bEaReR ' . $this->sign($this->claims()));
