@@ -16,9 +16,12 @@ use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
+use League\OAuth2\Server\RequestAuthCodeReusedEvent;
+use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\RedirectResponse;
 use LeagueTests\Stubs\AccessTokenEntity;
+use LeagueTests\Stubs\ClaimingAuthCodeRepository;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\CryptTraitStub;
 use LeagueTests\Stubs\InMemoryAuthCodeRepository;
@@ -28,9 +31,11 @@ use LeagueTests\Stubs\StubResponseType;
 use LeagueTests\Stubs\UserEntity;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 use function array_diff_key;
 use function array_flip;
+use function count;
 use function json_encode;
 use function parse_str;
 use function parse_url;
@@ -52,9 +57,19 @@ class AuthCodeGrantSecurityTest extends TestCase
     private ClientEntity $client;
 
     /**
+     * Called whenever scopes are finalized, which is after the revoked check and before the code is claimed.
+     */
+    private ?Closure $onFinalizeScopes = null;
+
+    /**
      * @var AccessTokenEntityInterface[]
      */
     private array $accessTokens = [];
+
+    /**
+     * @var RequestAuthCodeReusedEvent[]
+     */
+    private array $reusedEvents = [];
 
     public function setUp(): void
     {
@@ -112,13 +127,15 @@ class AuthCodeGrantSecurityTest extends TestCase
 
     public function testCodeWithoutCodeChallengeIsNotRedeemableWhenRequired(): void
     {
-        $grant = $this->createGrant();
+        $repository = new ClaimingAuthCodeRepository();
+        $grant = $this->createGrant($repository);
         $grant->requireCodeChallengeForAllClients();
 
         $this->assertInvalidGrant(
             'Authorization code was issued without a code challenge',
             fn () => $this->redeem($grant, $this->createTokenRequest([], ['code_verifier' => null]))
         );
+        self::assertSame(0, $repository->claims);
     }
 
     public function testPlainIsAcceptedByDefault(): void
@@ -161,7 +178,7 @@ class AuthCodeGrantSecurityTest extends TestCase
 
     public function testStrictPolicyAcceptsS256(): void
     {
-        $grant = $this->createGrant();
+        $grant = $this->createGrant(new ClaimingAuthCodeRepository());
         $grant->requireCodeChallengeForAllClients();
         $grant->disablePlainCodeChallengeMethod();
 
@@ -219,6 +236,169 @@ class AuthCodeGrantSecurityTest extends TestCase
         ];
     }
 
+    public function testClaimedCodeIsRedeemedOnce(): void
+    {
+        $repository = new ClaimingAuthCodeRepository();
+        $grant = $this->createGrant($repository);
+
+        $this->redeem($grant, $this->createTokenRequest(self::pkcePayload()));
+
+        self::assertSame(1, $repository->claims);
+        self::assertTrue($repository->isAuthCodeRevoked('code-id'));
+        self::assertCount(1, $this->accessTokens);
+        self::assertSame([], $this->reusedEvents);
+    }
+
+    public function testConcurrentRedemptionsPersistOneToken(): void
+    {
+        $repository = new ClaimingAuthCodeRepository();
+        $refreshTokenRepository = new InMemoryRefreshTokenRepository();
+        $grant = $this->createGrant($repository, $refreshTokenRepository);
+
+        $this->assertInvalidGrant(
+            'Authorization code has been revoked',
+            fn () => $this->redeemConcurrently($grant, $this->createTokenRequest(self::pkcePayload()))
+        );
+
+        self::assertSame(2, $repository->claims);
+        self::assertCount(1, $this->accessTokens);
+        self::assertCount(1, $refreshTokenRepository->persisted);
+        self::assertCount(1, $this->reusedEvents);
+        self::assertSame('code-id', $this->reusedEvents[0]->getAuthCodeId());
+    }
+
+    /**
+     * Shows that the interleaving above is the one that matters: without the optional interface both requests succeed.
+     */
+    public function testConcurrentRedemptionsWithoutClaimAreUnchanged(): void
+    {
+        $grant = $this->createGrant(new InMemoryAuthCodeRepository());
+
+        $this->redeemConcurrently($grant, $this->createTokenRequest(self::pkcePayload()));
+
+        self::assertCount(2, $this->accessTokens);
+        self::assertSame([], $this->reusedEvents);
+    }
+
+    /**
+     * @param array<string, mixed>       $payload
+     * @param array<string, string|null> $parameters
+     */
+    #[DataProvider('invalidRequestProvider')]
+    public function testInvalidRequestDoesNotClaimCode(array $payload, array $parameters): void
+    {
+        $repository = new ClaimingAuthCodeRepository();
+        $grant = $this->createGrant($repository);
+
+        $this->assertRejected(fn () => $this->redeem($grant, $this->createTokenRequest($payload, $parameters)));
+
+        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->revoked);
+        self::assertSame([], $this->accessTokens);
+        self::assertSame([], $this->reusedEvents);
+    }
+
+    /**
+     * @param array<string, mixed>       $payload
+     * @param array<string, string|null> $parameters
+     */
+    #[DataProvider('invalidRequestProvider')]
+    public function testInvalidRequestDoesNotReportReuse(array $payload, array $parameters): void
+    {
+        $repository = new InMemoryAuthCodeRepository();
+        $repository->revoked[] = 'code-id';
+        $grant = $this->createGrant($repository);
+
+        $this->assertRejected(fn () => $this->redeem($grant, $this->createTokenRequest($payload, $parameters)));
+
+        self::assertSame([], $this->reusedEvents);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, array<string, string|null>}>
+     */
+    public static function invalidRequestProvider(): array
+    {
+        $pkce = self::pkcePayload();
+
+        return [
+            'other client'            => [['client_id' => 'bar'] + $pkce, []],
+            'missing redirect URI'    => [$pkce, ['redirect_uri' => null]],
+            'other redirect URI'      => [$pkce, ['redirect_uri' => 'https://foo/other']],
+            'unexpected redirect URI' => [['redirect_uri' => null] + $pkce, []],
+            'missing code verifier'   => [$pkce, ['code_verifier' => null]],
+            'malformed code verifier' => [$pkce, ['code_verifier' => 'short']],
+            'wrong code verifier'     => [$pkce, ['code_verifier' => self::CODE_CHALLENGE]],
+            'PKCE downgrade'          => [[], []],
+            'expired'                 => [['expire_time' => time() - 1] + $pkce, []],
+        ];
+    }
+
+    public function testInvalidClientCredentialsDoNotClaimCodeOrReportReuse(): void
+    {
+        $repository = new ClaimingAuthCodeRepository();
+        $repository->revoked[] = 'code-id';
+        $grant = $this->createGrant($repository);
+
+        $this->assertRejected(fn () => $this->redeem(
+            $grant,
+            $this->createTokenRequest(self::pkcePayload(), ['client_secret' => 'wrong'])
+        ));
+
+        self::assertSame(0, $repository->claims);
+        self::assertSame([], $this->reusedEvents);
+    }
+
+    public function testInvalidScopeDoesNotClaimCode(): void
+    {
+        $repository = new ClaimingAuthCodeRepository();
+        $grant = $this->createGrant($repository);
+
+        $this->assertRejected(fn () => $this->redeem(
+            $grant,
+            $this->createTokenRequest(['scopes' => ['unknown']] + self::pkcePayload())
+        ));
+
+        self::assertSame(0, $repository->claims);
+    }
+
+    public function testReplayReportsIdentifiers(): void
+    {
+        $repository = new InMemoryAuthCodeRepository();
+        $grant = $this->createGrant($repository);
+        $request = $this->createTokenRequest(self::pkcePayload());
+
+        $this->redeem($grant, $request);
+        $this->assertInvalidGrant(
+            'Authorization code has been revoked',
+            fn () => $this->redeem($grant, $request)
+        );
+
+        self::assertCount(1, $this->accessTokens);
+        self::assertCount(1, $this->reusedEvents);
+
+        $event = $this->reusedEvents[0];
+        self::assertSame(RequestEvent::AUTH_CODE_REUSED, $event->eventName());
+        self::assertSame($request, $event->getRequest());
+        self::assertSame('code-id', $event->getAuthCodeId());
+        self::assertSame('foo', $event->getClientId());
+        self::assertSame('123', $event->getUserId());
+    }
+
+    public function testReplayWithoutPkceOrRedirectUriIsReported(): void
+    {
+        $repository = new InMemoryAuthCodeRepository();
+        $repository->revoked[] = 'code-id';
+        $grant = $this->createGrant($repository);
+
+        $this->assertRejected(fn () => $this->redeem($grant, $this->createTokenRequest(
+            ['redirect_uri' => null],
+            ['redirect_uri' => null, 'code_verifier' => null]
+        )));
+
+        self::assertCount(1, $this->reusedEvents);
+    }
+
     private function createGrant(
         ?AuthCodeRepositoryInterface $authCodeRepository = null,
         InMemoryRefreshTokenRepository $refreshTokenRepository = new InMemoryRefreshTokenRepository()
@@ -242,7 +422,13 @@ class AuthCodeGrantSecurityTest extends TestCase
                 return $scope;
             }
         );
-        $scopeRepository->method('finalizeScopes')->willReturnArgument(0);
+        $scopeRepository->method('finalizeScopes')->willReturnCallback(function (array $scopes): array {
+            if ($this->onFinalizeScopes !== null) {
+                ($this->onFinalizeScopes)();
+            }
+
+            return $scopes;
+        });
 
         $accessTokenRepository = self::createStub(AccessTokenRepositoryInterface::class);
         $accessTokenRepository->method('getNewToken')->willReturnCallback(function (): AccessTokenEntity {
@@ -268,6 +454,13 @@ class AuthCodeGrantSecurityTest extends TestCase
         $grant->setDefaultScope('basic');
         $grant->setEncryptionKey($this->cryptStub->getKey());
         $grant->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
+        $grant->getListenerRegistry()->subscribeTo(
+            RequestEvent::AUTH_CODE_REUSED,
+            function (object $event): void {
+                self::assertInstanceOf(RequestAuthCodeReusedEvent::class, $event);
+                $this->reusedEvents[] = $event;
+            }
+        );
 
         return $grant;
     }
@@ -306,6 +499,17 @@ class AuthCodeGrantSecurityTest extends TestCase
     }
 
     /**
+     * @return array<string, string>
+     */
+    private static function pkcePayload(): array
+    {
+        return [
+            'code_challenge'        => self::CODE_CHALLENGE,
+            'code_challenge_method' => 'S256',
+        ];
+    }
+
+    /**
      * @param array<string, mixed>       $payload    Overrides for the decrypted code
      * @param array<string, string|null> $parameters Overrides for the request, null removes a parameter
      * @param string[]                   $without    Properties to leave out of the decrypted code
@@ -338,6 +542,24 @@ class AuthCodeGrantSecurityTest extends TestCase
     private function redeem(AuthCodeGrant $grant, ServerRequest $request): void
     {
         $grant->respondToAccessTokenRequest($request, new StubResponseType(), new DateInterval('PT5M'));
+    }
+
+    /**
+     * Redeem the same code twice, where the second request runs after the first one passed the revoked check, but before
+     * the first one issues its tokens.
+     */
+    private function redeemConcurrently(AuthCodeGrant $grant, ServerRequest $request): void
+    {
+        $this->onFinalizeScopes = function () use ($grant, $request): void {
+            $this->onFinalizeScopes = null;
+            $this->redeem($grant, $request);
+
+            if (count($this->accessTokens) !== 1) {
+                throw new RuntimeException('The second request should have been successful');
+            }
+        };
+
+        $this->redeem($grant, $request);
     }
 
     private function assertInvalidRequest(string $hint, Closure $callback): void

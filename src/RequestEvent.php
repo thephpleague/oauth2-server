@@ -24,6 +24,9 @@ class RequestEvent extends AbstractEvent
     public const REFRESH_TOKEN_ISSUED = 'refresh_token.issued';
     public const ACCESS_TOKEN_ISSUED = 'access_token.issued';
 
+    public const AUTH_CODE_REUSED = 'auth_code.reused';
+    public const REFRESH_TOKEN_REUSED = 'refresh_token.reused';
+
     public function __construct(string $name, private ServerRequestInterface $request)
     {
         parent::__construct($name);

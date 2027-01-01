@@ -22,9 +22,11 @@ use League\OAuth2\Server\CodeChallengeVerifiers\S256Verifier;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\UserEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Repositories\AuthCodeClaimRepositoryInterface;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenEvent;
+use League\OAuth2\Server\RequestAuthCodeReusedEvent;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestRefreshTokenEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
@@ -177,6 +179,8 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
         }
 
         // Issue and persist new access token
+        // The code is claimed first, now that the whole request is known to be valid
+        $this->claimAuthCode($authCodePayload, $client, $request);
         $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
@@ -193,6 +197,67 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
         $this->authCodeRepository->revokeAuthCode($authCodePayload->auth_code_id);
 
         return $responseType;
+    }
+
+    /**
+     * Use up the authorization code, if the repository can do that atomically.
+     *
+     * @throws OAuthServerException
+     */
+    private function claimAuthCode(
+        stdClass $authCodePayload,
+        ClientEntityInterface $client,
+        ServerRequestInterface $request
+    ): void {
+        if (
+            $this->authCodeRepository instanceof AuthCodeClaimRepositoryInterface
+            && $this->authCodeRepository->claimAuthCode($authCodePayload->auth_code_id) === false
+        ) {
+            $this->reportAuthCodeReuse($authCodePayload, $client, $request);
+
+            throw OAuthServerException::invalidGrant('Authorization code has been revoked');
+        }
+    }
+
+    /**
+     * Emit an event for a used authorization code, but only if the request would have been valid otherwise.
+     *
+     * Someone who only holds a leaked code must not be able to get the tokens of the real client revoked, so this does
+     * not rely on the caller having checked the client, the redirect URI and the code verifier already.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2
+     * @see https://www.rfc-editor.org/rfc/rfc6749#section-10.5
+     */
+    private function reportAuthCodeReuse(
+        stdClass $authCodePayload,
+        ClientEntityInterface $client,
+        ServerRequestInterface $request
+    ): void {
+        try {
+            $codeVerifier = $this->getRequestParameter('code_verifier', $request);
+
+            if (
+                $authCodePayload->client_id !== $client->getIdentifier()
+                || $authCodePayload->redirect_uri !== $this->getRequestParameter('redirect_uri', $request)
+                || isset($authCodePayload->code_challenge) !== ($codeVerifier !== null)
+            ) {
+                return;
+            }
+
+            if ($codeVerifier !== null) {
+                $this->validateCodeChallenge($authCodePayload, $codeVerifier);
+            }
+        } catch (OAuthServerException) {
+            return;
+        }
+
+        $this->getEmitter()->emit(new RequestAuthCodeReusedEvent(
+            RequestEvent::AUTH_CODE_REUSED,
+            $request,
+            $authCodePayload->auth_code_id,
+            $client->getIdentifier(),
+            isset($authCodePayload->user_id) ? (string) $authCodePayload->user_id : null
+        ));
     }
 
     private function validateCodeChallenge(object $authCodePayload, ?string $codeVerifier): void
@@ -260,6 +325,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
         }
 
         if ($this->authCodeRepository->isAuthCodeRevoked($authCodePayload->auth_code_id) === true) {
+            $this->reportAuthCodeReuse($authCodePayload, $client, $request);
             throw OAuthServerException::invalidGrant('Authorization code has been revoked');
         }
 

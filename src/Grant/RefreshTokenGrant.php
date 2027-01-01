@@ -17,10 +17,12 @@ namespace League\OAuth2\Server\Grant;
 use DateInterval;
 use Exception;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Repositories\RefreshTokenClaimRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenEvent;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestRefreshTokenEvent;
+use League\OAuth2\Server\RequestRefreshTokenReusedEvent;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -76,6 +78,17 @@ class RefreshTokenGrant extends AbstractGrant
 
         $scopes = $this->scopeRepository->finalizeScopes($scopes, $this->getIdentifier(), $client, $userId);
 
+        // Use up the old refresh token, if the repository can do that atomically
+        if (
+            $this->revokeRefreshTokens
+            && $this->refreshTokenRepository instanceof RefreshTokenClaimRepositoryInterface
+            && $this->refreshTokenRepository->claimRefreshToken($oldRefreshToken['refresh_token_id']) === false
+        ) {
+            $this->reportRefreshTokenReuse($oldRefreshToken, $request);
+
+            throw OAuthServerException::invalidRefreshToken('Token has been revoked');
+        }
+
         // Expire old tokens
         $this->accessTokenRepository->revokeAccessToken($oldRefreshToken['access_token_id']);
         if ($this->revokeRefreshTokens) {
@@ -126,10 +139,31 @@ class RefreshTokenGrant extends AbstractGrant
         }
 
         if ($this->refreshTokenRepository->isRefreshTokenRevoked($refreshTokenData['refresh_token_id']) === true) {
+            $this->reportRefreshTokenReuse($refreshTokenData, $request);
+
             throw OAuthServerException::invalidRefreshToken('Token has been revoked');
         }
 
         return $refreshTokenData;
+    }
+
+    /**
+     * Emit an event for a used refresh token that was presented by the client it was issued to.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2
+     *
+     * @param array<string, mixed> $refreshTokenData
+     */
+    private function reportRefreshTokenReuse(array $refreshTokenData, ServerRequestInterface $request): void
+    {
+        $this->getEmitter()->emit(new RequestRefreshTokenReusedEvent(
+            RequestEvent::REFRESH_TOKEN_REUSED,
+            $request,
+            $refreshTokenData['refresh_token_id'],
+            $refreshTokenData['access_token_id'],
+            $refreshTokenData['client_id'],
+            isset($refreshTokenData['user_id']) ? (string) $refreshTokenData['user_id'] : null
+        ));
     }
 
     /**
