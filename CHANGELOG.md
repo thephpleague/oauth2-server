@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- `AuthCodeGrant::requireCodeChallengeForAllClients()` to require PKCE for confidential clients too (PR #XXXX)
+- `AuthCodeGrant::disablePlainCodeChallengeMethod()` to accept only the `S256` code challenge method, and `AuthCodeGrant::getCodeChallengeMethods()` to list the accepted methods (PR #XXXX)
+
+### Fixed
+
+- An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check (PR #XXXX)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added

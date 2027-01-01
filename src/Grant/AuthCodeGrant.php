@@ -42,6 +42,7 @@ use function hash_algos;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_string;
 use function json_decode;
 use function json_encode;
 use function preg_match;
@@ -53,8 +54,10 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
 {
     private bool $requireCodeChallengeForPublicClients = true;
 
+    private bool $requireCodeChallengeForAllClients = false;
+
     /**
-     * @var CodeChallengeVerifierInterface[]
+     * @var array<string, CodeChallengeVerifierInterface>
      */
     private array $codeChallengeVerifiers = [];
 
@@ -85,6 +88,42 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
     public function disableRequireCodeChallengeForPublicClients(): void
     {
         $this->requireCodeChallengeForPublicClients = false;
+    }
+
+    /**
+     * Require a code challenge for every client, including confidential ones.
+     *
+     * Authorization requests without a code challenge are rejected, and so are authorization codes that were issued
+     * without one. This takes precedence over disableRequireCodeChallengeForPublicClients().
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9700#section-2.1.1
+     */
+    public function requireCodeChallengeForAllClients(): void
+    {
+        $this->requireCodeChallengeForAllClients = true;
+    }
+
+    /**
+     * Stop accepting the `plain` code challenge method, which exposes the code verifier in the authorization request.
+     *
+     * RFC 7636 section 4.3 makes `plain` the default, so clients then have to send `code_challenge_method=S256`.
+     * Authorization codes that were issued with a `plain` code challenge can no longer be redeemed.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9700#section-2.1.1
+     */
+    public function disablePlainCodeChallengeMethod(): void
+    {
+        unset($this->codeChallengeVerifiers['plain']);
+    }
+
+    /**
+     * Get the names of the code challenge methods that are currently accepted.
+     *
+     * @return list<string>
+     */
+    public function getCodeChallengeMethods(): array
+    {
+        return array_keys($this->codeChallengeVerifiers);
     }
 
     /**
@@ -171,25 +210,31 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             );
         }
 
-        if (property_exists($authCodePayload, 'code_challenge_method')) {
-            if (isset($this->codeChallengeVerifiers[$authCodePayload->code_challenge_method])) {
-                $codeChallengeVerifier = $this->codeChallengeVerifiers[$authCodePayload->code_challenge_method];
+        $codeChallengeMethod = $authCodePayload->code_challenge_method ?? null;
 
-                if (
-                    !property_exists($authCodePayload, 'code_challenge') ||
-                    !isset($authCodePayload->code_challenge) ||
-                    $codeChallengeVerifier->verifyCodeChallenge($codeVerifier, $authCodePayload->code_challenge) === false
-                ) {
-                    throw OAuthServerException::invalidGrant('Failed to verify `code_verifier`.');
-                }
-            } else {
-                throw OAuthServerException::serverError(
-                    sprintf(
-                        'Unsupported code challenge method `%s`',
-                        $authCodePayload->code_challenge_method
-                    )
-                );
+        // Without a method the code challenge can't be verified, so never accept the code verifier unchecked
+        if (!is_string($codeChallengeMethod)) {
+            throw OAuthServerException::invalidGrant('Authorization code has no code challenge method');
+        }
+
+        if (!isset($this->codeChallengeVerifiers[$codeChallengeMethod])) {
+            if ($codeChallengeMethod === 'plain') {
+                throw OAuthServerException::invalidGrant('The `plain` code challenge method is not accepted');
             }
+
+            throw OAuthServerException::serverError(
+                sprintf('Unsupported code challenge method `%s`', $codeChallengeMethod)
+            );
+        }
+
+        if (
+            !isset($authCodePayload->code_challenge) ||
+            $this->codeChallengeVerifiers[$codeChallengeMethod]->verifyCodeChallenge(
+                $codeVerifier,
+                $authCodePayload->code_challenge
+            ) === false
+        ) {
+            throw OAuthServerException::invalidGrant('Failed to verify `code_verifier`.');
         }
     }
 
@@ -203,6 +248,11 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
     ): void {
         if (!property_exists($authCodePayload, 'auth_code_id')) {
             throw OAuthServerException::invalidRequest('code', 'Authorization code malformed');
+        }
+
+        // Also covers codes that were issued before the policy was enabled
+        if ($this->requireCodeChallengeForAllClients && !isset($authCodePayload->code_challenge)) {
+            throw OAuthServerException::invalidGrant('Authorization code was issued without a code challenge');
         }
 
         if (time() > $authCodePayload->expire_time) {
@@ -335,6 +385,8 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
 
             $authorizationRequest->setCodeChallenge($codeChallenge);
             $authorizationRequest->setCodeChallengeMethod($codeChallengeMethod);
+        } elseif ($this->requireCodeChallengeForAllClients) {
+            throw OAuthServerException::invalidRequest('code_challenge', 'Code challenge must be provided');
         } elseif ($this->requireCodeChallengeForPublicClients && !$client->isConfidential()) {
             throw OAuthServerException::invalidRequest('code_challenge', 'Code challenge must be provided for public clients');
         }
