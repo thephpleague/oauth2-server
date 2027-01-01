@@ -436,82 +436,82 @@ class AbstractGrantTest extends TestCase
         );
     }
 
-public function testIssueAccessTokenUsesInjectedClockForExpiry(): void
-        {
-            $accessTokenRepoMock = $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock();
-            $accessTokenRepoMock->method('getNewToken')->willReturn(new AccessTokenEntity());
+    public function testIssueAccessTokenUsesInjectedClockForExpiry(): void
+    {
+        $accessTokenRepoMock = $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock();
+        $accessTokenRepoMock->method('getNewToken')->willReturn(new AccessTokenEntity());
 
-            $grantMock = $this->getMockBuilder(AbstractGrant::class)
-                ->onlyMethods(['getIdentifier', 'respondToAccessTokenRequest'])
-                ->getMock();
-            $grantMock->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
-            $grantMock->setAccessTokenRepository($accessTokenRepoMock);
-            $grantMock->setClock(self::fixedClock());
+        $grantMock = $this->getMockBuilder(AbstractGrant::class)
+            ->onlyMethods(['getIdentifier', 'respondToAccessTokenRequest'])
+            ->getMock();
+        $grantMock->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
+        $grantMock->setAccessTokenRepository($accessTokenRepoMock);
+        $grantMock->setClock(self::fixedClock());
 
-            $issueAccessTokenMethod = (new ReflectionClass($grantMock))->getMethod('issueAccessToken');
+        $issueAccessTokenMethod = (new ReflectionClass($grantMock))->getMethod('issueAccessToken');
 
-            /** @var AccessTokenEntityInterface $accessToken */
-            $accessToken = $issueAccessTokenMethod->invoke(
-                $grantMock,
-                new DateInterval('PT1H'),
-                new ClientEntity(),
-                '123',
-                []
-            );
+        /** @var AccessTokenEntityInterface $accessToken */
+        $accessToken = $issueAccessTokenMethod->invoke(
+            $grantMock,
+            new DateInterval('PT1H'),
+            new ClientEntity(),
+            '123',
+            []
+        );
 
-            self::assertSame('2020-01-01T01:00:00+00:00', $accessToken->getExpiryDateTime()->format(DATE_ATOM));
-        }
+        self::assertSame('2020-01-01T01:00:00+00:00', $accessToken->getExpiryDateTime()->format(DATE_ATOM));
+    }
 
     public function testIssueAuthCodeUsesInjectedClockForExpiry(): void
-        {
-            $authCodeRepoMock = $this->getMockBuilder(AuthCodeRepositoryInterface::class)->getMock();
-            $authCodeRepoMock->method('getNewAuthCode')->willReturn(new AuthCodeEntity());
+    {
+        $authCodeRepoMock = $this->getMockBuilder(AuthCodeRepositoryInterface::class)->getMock();
+        $authCodeRepoMock->method('getNewAuthCode')->willReturn(new AuthCodeEntity());
 
-            $grantMock = $this->getMockBuilder(AbstractGrant::class)
-                ->onlyMethods(['getIdentifier', 'respondToAccessTokenRequest'])
-                ->getMock();
-            $grantMock->setAuthCodeRepository($authCodeRepoMock);
-            $grantMock->setClock(self::fixedClock());
+        $grantMock = $this->getMockBuilder(AbstractGrant::class)
+            ->onlyMethods(['getIdentifier', 'respondToAccessTokenRequest'])
+            ->getMock();
+        $grantMock->setAuthCodeRepository($authCodeRepoMock);
+        $grantMock->setClock(self::fixedClock());
 
-            $issueAuthCodeMethod = (new ReflectionClass($grantMock))->getMethod('issueAuthCode');
+        $issueAuthCodeMethod = (new ReflectionClass($grantMock))->getMethod('issueAuthCode');
 
-            /** @var AuthCodeEntityInterface $authCode */
-            $authCode = $issueAuthCodeMethod->invoke(
-                $grantMock,
-                new DateInterval('PT10M'),
-                new ClientEntity(),
-                '123',
-                'http://foo/bar',
-                []
-            );
+        /** @var AuthCodeEntityInterface $authCode */
+        $authCode = $issueAuthCodeMethod->invoke(
+            $grantMock,
+            new DateInterval('PT10M'),
+            new ClientEntity(),
+            '123',
+            'http://foo/bar',
+            []
+        );
 
-            self::assertSame('2020-01-01T00:10:00+00:00', $authCode->getExpiryDateTime()->format(DATE_ATOM));
-        }
+        self::assertSame('2020-01-01T00:10:00+00:00', $authCode->getExpiryDateTime()->format(DATE_ATOM));
+    }
 
     public function testIssueRefreshTokenUsesInjectedClockForExpiry(): void
-        {
-            $refreshTokenRepoMock = $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock();
-            $refreshTokenRepoMock->method('getNewRefreshToken')->willReturn(new RefreshTokenEntity());
+    {
+        $refreshTokenRepoMock = $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock();
+        $refreshTokenRepoMock->method('getNewRefreshToken')->willReturn(new RefreshTokenEntity());
 
-            $grantMock = $this->getMockBuilder(AbstractGrant::class)
-                ->onlyMethods(['getIdentifier', 'respondToAccessTokenRequest'])
-                ->getMock();
-            $grantMock->setRefreshTokenTTL(new DateInterval('P1M'));
-            $grantMock->setRefreshTokenRepository($refreshTokenRepoMock);
-            $grantMock->setClock(self::fixedClock());
+        $grantMock = $this->getMockBuilder(AbstractGrant::class)
+            ->onlyMethods(['getIdentifier', 'respondToAccessTokenRequest'])
+            ->getMock();
+        $grantMock->setRefreshTokenTTL(new DateInterval('P1M'));
+        $grantMock->setRefreshTokenRepository($refreshTokenRepoMock);
+        $grantMock->setClock(self::fixedClock());
 
-            $issueRefreshTokenMethod = (new ReflectionClass($grantMock))->getMethod('issueRefreshToken');
+        $issueRefreshTokenMethod = (new ReflectionClass($grantMock))->getMethod('issueRefreshToken');
 
-            $accessToken = new AccessTokenEntity();
-            $accessToken->setClient(new ClientEntity());
+        $accessToken = new AccessTokenEntity();
+        $accessToken->setClient(new ClientEntity());
 
-            /** @var RefreshTokenEntityInterface $refreshToken */
-            $refreshToken = $issueRefreshTokenMethod->invoke($grantMock, $accessToken);
+        /** @var RefreshTokenEntityInterface $refreshToken */
+        $refreshToken = $issueRefreshTokenMethod->invoke($grantMock, $accessToken);
 
-            self::assertSame('2020-02-01T00:00:00+00:00', $refreshToken->getExpiryDateTime()->format(DATE_ATOM));
-        }
+        self::assertSame('2020-02-01T00:00:00+00:00', $refreshToken->getExpiryDateTime()->format(DATE_ATOM));
+    }
 
-        private static function fixedClock(): ClockInterface
+    private static function fixedClock(): ClockInterface
     {
         return new class () implements ClockInterface {
             public function now(): DateTimeImmutable
