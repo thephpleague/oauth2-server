@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\AuthorizationValidators\JwtProfileTokenValidator;
 use League\OAuth2\Server\CryptKey;
+use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\ResourceServer;
 use LeagueTests\Stubs\AccessTokenEntity;
@@ -18,6 +19,7 @@ use LeagueTests\Stubs\ScopeEntity;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 use function array_keys;
 use function base64_decode;
@@ -217,13 +219,41 @@ class JwtProfileAccessTokenTraitTest extends TestCase
 
     public function testScopeThatWouldBecomeSeveralScopesThrows(): void
     {
+        foreach (['read admin', "read\n", 'réad', '"'] as $identifier) {
+            $token = $this->createToken();
+            $token->addScope($this->createScope($identifier));
+
+            try {
+                $token->toString();
+                self::fail('The scope was accepted');
+            } catch (LogicException $exception) {
+                self::assertStringContainsString('not allowed in a scope', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testExtraClaimThatIsNotJsonIsNoticedBeforeTheTokenIsIssued(): void
+    {
         $token = $this->createToken();
-        $token->addScope($this->createScope('read admin'));
+        $token->extraClaims = ['name' => "\xFF"];
 
         $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('not allowed in a scope');
+        $this->expectExceptionMessage('An extra claim cannot be encoded as JSON');
 
-        $token->toString();
+        $token->assertCanBeIssued();
+    }
+
+    public function testEmptyPrivateKeyIsNoticedBeforeTheTokenIsIssued(): void
+    {
+        $key = self::createStub(CryptKeyInterface::class);
+        $key->method('getKeyContents')->willReturn('');
+        $token = $this->createToken();
+        $token->setPrivateKey($key);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Private key is empty');
+
+        $token->assertCanBeIssued();
     }
 
     public function testIssuedTokenIsAcceptedByTheResourceServer(): void

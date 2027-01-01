@@ -13,11 +13,13 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\Entities\Traits;
 
 use DateTimeImmutable;
+use Lcobucci\JWT\Builder;
+use Lcobucci\JWT\Encoding\CannotEncodeContent;
 use Lcobucci\JWT\Encoding\ChainedFormatter;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
-use Lcobucci\JWT\Token\Builder;
+use Lcobucci\JWT\Token\Builder as TokenBuilder;
 use Lcobucci\JWT\Token\RegisteredClaims;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
@@ -37,6 +39,10 @@ use function sprintf;
  * Issues access tokens in the format of RFC 9068 (JWT Profile for OAuth 2.0
  * Access Tokens). Use it INSTEAD of AccessTokenTrait, and set the issuer and
  * the default audience in AccessTokenRepositoryInterface::getNewToken().
+ *
+ * The entity should implement SelfCheckingAccessTokenInterface, whose method is
+ * in this trait. Then a missing issuer or audience, or a value that is not
+ * allowed, is noticed before old tokens are revoked and new ones stored.
  *
  * Resource servers must validate these tokens with JwtProfileTokenValidator.
  * BearerTokenValidator does not know this format: it accepts the signature, but
@@ -94,7 +100,8 @@ trait JwtProfileAccessTokenTrait
     /**
      * Get the resource indicators of the resource servers this token is for.
      *
-     * Override this method to derive the audience from the request.
+     * Override this method to derive the audience from the client and the
+     * scopes. The request is not known here.
      *
      * @return string[]
      */
@@ -104,24 +111,57 @@ trait JwtProfileAccessTokenTrait
     }
 
     /**
+     * Check everything that toString() needs, except that the key can sign.
+     *
+     * @throws LogicException If the issuer or the audience is not configured, or a claim is not allowed
+     */
+    public function assertCanBeIssued(): void
+    {
+        $this->getPrivateKeyContents();
+        $this->createBuilder();
+
+        try {
+            (new JoseEncoder())->jsonEncode($this->getExtraClaims());
+        } catch (CannotEncodeContent $exception) {
+            throw new LogicException('An extra claim cannot be encoded as JSON', previous: $exception);
+        }
+    }
+
+    /**
      * Generate a string representation from the access token
      *
      * @throws LogicException If the issuer or the audience is not configured, or a claim is not allowed
      */
     public function toString(): string
     {
-        if ($this->issuer === null || $this->issuer === '') {
-            throw new LogicException('An issuer must be set to issue an RFC 9068 access token');
-        }
+        return $this->createBuilder()->getToken(
+            new Sha256(),
+            InMemory::plainText($this->getPrivateKeyContents(), $this->privateKey->getPassPhrase() ?? '')
+        )->toString();
+    }
 
+    /**
+     * @return non-empty-string
+     */
+    private function getPrivateKeyContents(): string
+    {
         $privateKeyContents = $this->privateKey->getKeyContents();
 
         if ($privateKeyContents === '') {
             throw new RuntimeException('Private key is empty');
         }
 
+        return $privateKeyContents;
+    }
+
+    private function createBuilder(): Builder
+    {
+        if ($this->issuer === null || $this->issuer === '') {
+            throw new LogicException('An issuer must be set to issue an RFC 9068 access token');
+        }
+
         // Dates as whole seconds, the form of NumericDate every JWT library reads
-        $builder = Builder::new(new JoseEncoder(), ChainedFormatter::withUnixTimestampDates())
+        $builder = TokenBuilder::new(new JoseEncoder(), ChainedFormatter::withUnixTimestampDates())
             ->withHeader('typ', 'at+jwt')
             ->issuedBy($this->issuer)
             ->permittedFor(...$this->getValidatedAudience())
@@ -149,10 +189,7 @@ trait JwtProfileAccessTokenTrait
             $builder = $builder->withClaim($name, $value);
         }
 
-        return $builder->getToken(
-            new Sha256(),
-            InMemory::plainText($privateKeyContents, $this->privateKey->getPassPhrase() ?? '')
-        )->toString();
+        return $builder;
     }
 
     abstract public function getClient(): ClientEntityInterface;
@@ -194,7 +231,8 @@ trait JwtProfileAccessTokenTrait
      * Get additional claims, such as "auth_time", "acr", "amr" or "roles"
      * (RFC 9068, sections 2.2.1 to 2.2.3). Clients can read them.
      *
-     * The registered JWT claims, "client_id" and "scope" are refused.
+     * The registered JWT claims, "client_id" and "scope" are refused. This may
+     * be called more than once for a token.
      *
      * @return array<non-empty-string, mixed>
      */

@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace LeagueTests\Stubs;
 
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\SelfCheckingAccessTokenInterface;
 use League\OAuth2\Server\Entities\Traits\EntityTrait;
 use League\OAuth2\Server\Entities\Traits\JwtProfileAccessTokenTrait;
 use League\OAuth2\Server\Entities\Traits\TokenEntityTrait;
 
-class JwtProfileAccessTokenEntity implements AccessTokenEntityInterface
+class JwtProfileAccessTokenEntity implements AccessTokenEntityInterface, SelfCheckingAccessTokenInterface
 {
     use EntityTrait;
     use JwtProfileAccessTokenTrait;

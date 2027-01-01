@@ -26,6 +26,7 @@ use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\RefreshTokenEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
+use League\OAuth2\Server\Entities\SelfCheckingAccessTokenInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Exception\UniqueTokenIdentifierConstraintViolationException;
@@ -85,6 +86,13 @@ abstract class AbstractGrant implements GrantTypeInterface
     protected string $defaultScope;
 
     protected bool $revokeRefreshTokens = true;
+
+    /**
+     * The next access token, and the client, user and scopes it was created for. See {@see issueNewAccessToken()}
+     *
+     * @var array{AccessTokenEntityInterface, array{ClientEntityInterface, string|null, ScopeEntityInterface[]}}|null
+     */
+    private ?array $newAccessToken = null;
 
     public function setClientRepository(ClientRepositoryInterface $clientRepository): void
     {
@@ -407,6 +415,61 @@ abstract class AbstractGrant implements GrantTypeInterface
     }
 
     /**
+     * Create the next access token before anything is used up or revoked for it.
+     * If it implements {@see SelfCheckingAccessTokenInterface}, this fails when
+     * it cannot be issued. Pass it to {@see issueNewAccessToken()}.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     *
+     * @throws OAuthServerException
+     * @throws LogicException If the access token cannot be issued
+     */
+    protected function createCheckedAccessToken(
+        DateInterval $accessTokenTTL,
+        ClientEntityInterface $client,
+        string|null $userIdentifier,
+        array $scopes
+    ): AccessTokenEntityInterface {
+        $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
+
+        if ($accessToken instanceof SelfCheckingAccessTokenInterface) {
+            $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
+            $accessToken->setPrivateKey($this->privateKey);
+            $accessToken->setIdentifier($this->generateUniqueIdentifier());
+            $accessToken->assertCanBeIssued();
+        }
+
+        return $accessToken;
+    }
+
+    /**
+     * Issue an access token that was created with {@see createCheckedAccessToken()}
+     * for the same client, user and scopes.
+     *
+     * issueAccessToken() may be overridden, so it cannot get another parameter.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     *
+     * @throws OAuthServerException
+     * @throws UniqueTokenIdentifierConstraintViolationException
+     */
+    protected function issueNewAccessToken(
+        AccessTokenEntityInterface $newAccessToken,
+        DateInterval $accessTokenTTL,
+        ClientEntityInterface $client,
+        string|null $userIdentifier,
+        array $scopes
+    ): AccessTokenEntityInterface {
+        $this->newAccessToken = [$newAccessToken, [$client, $userIdentifier, $scopes]];
+
+        try {
+            return $this->issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+        } finally {
+            $this->newAccessToken = null;
+        }
+    }
+
+    /**
      * Issue an access token.
      *
      * @param ScopeEntityInterface[] $scopes
@@ -422,12 +485,24 @@ abstract class AbstractGrant implements GrantTypeInterface
     ): AccessTokenEntityInterface {
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
-        $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
+        [$accessToken, $createdFor] = $this->newAccessToken ?? [null, null];
+        $this->newAccessToken = null;
+
+        // An override may have changed the arguments
+        if ($accessToken === null || $createdFor !== [$client, $userIdentifier, $scopes]) {
+            $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
+        }
+
         $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
 
         while ($maxGenerationAttempts-- > 0) {
             $accessToken->setIdentifier($this->generateUniqueIdentifier());
+
+            if ($accessToken instanceof SelfCheckingAccessTokenInterface) {
+                $accessToken->assertCanBeIssued();
+            }
+
             try {
                 $this->accessTokenRepository->persistNewAccessToken($accessToken);
 
