@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in support for DPoP (RFC 9449), which binds tokens to a key of the client: `AuthorizationServer::enableDPoP()` and `ResourceServer::enableDPoP()`, both with a `DPoPProofValidator`
+- `DPoPProofRepositoryInterface`, which protects DPoP proofs against replay, and the optional `DPoPNonceRepositoryInterface` for server-provided nonces
+- `DPoPBoundTokenInterface` and `DPoPBoundTokenTrait` for access token entities that can be bound to a DPoP key, and `DPoPClientEntityInterface` for clients that must use DPoP
+- `invalid_dpop_proof` and `use_dpop_nonce` errors with `OAuthServerException::invalidDPoPProof()` and `OAuthServerException::useDPoPNonce()`
+
+### Changed
+
+- `BearerTokenValidator` rejects access tokens with a `cnf.jkt` claim, unless they are sent with a DPoP proof to a resource server that has DPoP enabled
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
