@@ -20,6 +20,10 @@ namespace League\OAuth2\Server\Entities;
  * canonical contract and existing consumer implementations continue to work
  * without modification. Grants check for this interface via `instanceof` when
  * propagating resource indicators through the token flow.
+ *
+ * Clients choose the resources. Check them with a listener for
+ * {@see \League\OAuth2\Server\RequestAccessTokenResourcesEvent}, otherwise every
+ * well-formed URI is accepted.
  */
 interface ResourceRestrictedTokenInterface
 {

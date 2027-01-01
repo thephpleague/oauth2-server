@@ -30,6 +30,11 @@ use function array_values;
  *   authorization request of the authorization code grant. This allows to
  *   refuse early or to set a default, but does not replace the check above.
  *
+ * Without a listener a client can choose any resource, as every well-formed URI
+ * is accepted. In the `resource` claim this can only narrow a token. But if the
+ * entity puts the resources in the `aud` claim, the client chooses which resource
+ * servers accept its token. A listener then has to check what it may use.
+ *
  * If no resources are requested the list is empty, and the token will be
  * unrestricted unless a listener sets a default or denies the request.
  *
