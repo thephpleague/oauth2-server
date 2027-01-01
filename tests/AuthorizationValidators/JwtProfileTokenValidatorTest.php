@@ -364,6 +364,14 @@ class JwtProfileTokenValidatorTest extends TestCase
         }
     }
 
+    public function testRejectsNegativeRelativeLeeway(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('The leeway cannot be negative');
+
+        $this->createValidator(DateInterval::createFromDateString('-30 seconds'));
+    }
+
     public function testRejectsEmptyPublicKey(): void
     {
         $key = self::createStub(CryptKeyInterface::class);

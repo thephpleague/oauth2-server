@@ -90,7 +90,10 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
 
         $this->leeway = $leeway ?? new DateInterval('PT0S');
 
-        if ($this->leeway->invert === 1) {
+        $now = new DateTimeImmutable();
+
+        // The "invert" property does not tell: DateInterval::createFromDateString('-30 seconds') does not set it
+        if ($now->add($this->leeway) < $now) {
             throw new LogicException('The leeway cannot be negative');
         }
 
