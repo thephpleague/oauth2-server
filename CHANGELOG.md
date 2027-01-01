@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `AuthCodeGrant::requireCodeChallengeForAllClients()` to require PKCE for confidential clients too (PR #XXXX)
 - `AuthCodeGrant::disablePlainCodeChallengeMethod()` to accept only the `S256` code challenge method, and `AuthCodeGrant::getCodeChallengeMethods()` to list the accepted methods (PR #XXXX)
 - Optional `AuthCodeClaimRepositoryInterface`, `RefreshTokenClaimRepositoryInterface` and `DeviceCodeClaimRepositoryInterface`, which let a repository use up an authorization code, refresh token or device code atomically so that concurrent requests can't redeem it twice (PR #XXXX)
-- `RequestEvent::AUTH_CODE_REUSED` and `RequestEvent::REFRESH_TOKEN_REUSED` events, emitted when a used authorization code or refresh token is presented in an otherwise valid request (PR #XXXX)
+- `RequestEvent::AUTH_CODE_REUSED` and `RequestEvent::REFRESH_TOKEN_REUSED` events, emitted when a used authorization code or refresh token is presented by the client it was issued to, for a code also with the right redirect URI and code verifier (PR #XXXX)
 
 ### Fixed
 

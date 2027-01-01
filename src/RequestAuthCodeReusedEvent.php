@@ -15,8 +15,8 @@ namespace League\OAuth2\Server;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * Emitted when a used or revoked authorization code is presented by the client it was issued to, in a request that is
- * valid otherwise (redirect URI and code verifier included).
+ * Emitted when a used or revoked authorization code is presented by the client it was issued to, with the right redirect
+ * URI and code verifier.
  *
  * Listeners should revoke every token that descends from the same authorization. In a race the request that won may not
  * have stored its tokens yet, so also mark the authorization itself as revoked and check that mark when storing tokens.

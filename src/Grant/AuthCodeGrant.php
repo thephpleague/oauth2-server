@@ -221,7 +221,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
     }
 
     /**
-     * Emit an event for a used authorization code, but only if the request would have been valid otherwise.
+     * Emit an event for a used authorization code, but only if the client, redirect URI and code verifier are right.
      *
      * Someone who only holds a leaked code must not be able to get the tokens of the real client revoked, so this does
      * not rely on the caller having checked the client, the redirect URI and the code verifier already.
