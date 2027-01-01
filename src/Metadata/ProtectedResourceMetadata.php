@@ -36,6 +36,12 @@ use function substr;
  * OAuth 2.0 Protected Resource Metadata (RFC 9728).
  *
  * Signed metadata (section 2.2) is not supported.
+ *
+ * The document only tells clients about the resource. Publishing it does not
+ * make ResourceServer check that an access token was issued for the resource:
+ * without such a check, a token for another resource of the same authorization
+ * server is accepted as well (section 7.4). If there is more than one resource,
+ * the application has to check the audience of the token itself.
  */
 final class ProtectedResourceMetadata implements JsonSerializable
 {
