@@ -76,6 +76,7 @@ class BearerTokenValidatorTest extends TestCase
         return $validator->validateAuthorization(
             (new ServerRequest())
                 ->withHeader('authorization', 'Bearer ' . $token->toString())
+                ->withAttribute('oauth_audience', ['stale'])
         );
     }
 
@@ -96,6 +97,18 @@ class BearerTokenValidatorTest extends TestCase
             self::assertSame('access_denied', $exception->getErrorType());
             self::assertSame('Access token must be validated with JwtProfileTokenValidator', $exception->getHint());
         }
+    }
+
+    #[TestWith(['JWT'])]
+    #[TestWith([null])]
+    public function testRemovesTheAudienceOfAnotherToken(?string $type): void
+    {
+        self::assertNotSame('', $type);
+
+        $request = $this->validateTokenOfType($type);
+
+        self::assertSame('token-id', $request->getAttribute('oauth_access_token_id'));
+        self::assertArrayNotHasKey('oauth_audience', $request->getAttributes());
     }
 
     /** @return iterable<string, array{bool}> */

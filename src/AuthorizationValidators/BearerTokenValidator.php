@@ -147,6 +147,8 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
             ->withAttribute('oauth_access_token_id', $claims->get('jti'))
             ->withAttribute('oauth_client_id', $claims->get('aud')[0])
             ->withAttribute('oauth_user_id', $claims->get('sub'))
-            ->withAttribute('oauth_scopes', $claims->get('scopes'));
+            ->withAttribute('oauth_scopes', $claims->get('scopes'))
+            // Only JwtProfileTokenValidator sets this. Never keep the value of another token
+            ->withoutAttribute('oauth_audience');
     }
 }
