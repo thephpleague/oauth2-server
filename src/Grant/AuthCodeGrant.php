@@ -147,6 +147,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
         }
 
         try {
+            /** @var stdClass $authCodePayload Anything else is refused by the type of validateAuthorizationCode() */
             $authCodePayload = json_decode($this->decrypt($encryptedAuthCode));
         } catch (InvalidArgumentException $e) {
             throw OAuthServerException::invalidGrant('Cannot validate the provided authorization code');
@@ -261,7 +262,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
         ));
     }
 
-    private function validateCodeChallenge(object $authCodePayload, ?string $codeVerifier): void
+    private function validateCodeChallenge(stdClass $authCodePayload, ?string $codeVerifier): void
     {
         if ($codeVerifier === null) {
             throw OAuthServerException::invalidRequest('code_verifier');
