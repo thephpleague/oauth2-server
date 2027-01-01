@@ -3,8 +3,8 @@
 ## Installation
 
 0. Run `composer install` in this directory to install dependencies
-0. Create a private key `openssl genrsa -out private.key 2048`
-0. Export the public key `openssl rsa -in private.key -pubout > public.key`
+0. Create a private key `openssl genrsa -out private.key 2048`, or `openssl ecparam -name prime256v1 -genkey -noout -out private.key` for shorter access tokens signed with ES256
+0. Export the public key `openssl pkey -in private.key -pubout > public.key`
 0. Start local PHP server `php -S 127.0.0.1:4444 -t public/`
 
 ## Testing the client credentials grant example

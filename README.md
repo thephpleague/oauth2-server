@@ -39,6 +39,8 @@ The latest version of this package supports the following versions of PHP:
 
 The `openssl` and `json` extensions are also required.
 
+Access tokens are signed with a private key. Its type decides the algorithm: RS256 for an RSA key with at least 2048 bits, and ES256, ES384 or ES512 for an EC key with the curve P-256, P-384 or P-521.
+
 All HTTP messages passed to the server should be [PSR-7 compliant](https://www.php-fig.org/psr/psr-7/). This ensures interoperability with other packages and frameworks.
 
 ## Installation

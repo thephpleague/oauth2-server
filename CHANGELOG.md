@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Support for EC signing keys. Access tokens are signed and verified with ES256, ES384 or ES512 if the key has the curve P-256, P-384 or P-521, and with RS256 if it is an RSA key as before (Issue #1291)
+
+### Changed
+
+- `AuthorizationServer` and `ResourceServer` now throw a `LogicException` in the constructor if JWTs can't be signed or verified with the key, for example because of an unsupported curve or an RSA key with less than 2048 bits. Before, the first request failed, after the access token was stored (Issue #1291)
+- Require `lcobucci/jwt` 5.6.3, because older versions raise a `TypeError` for some malformed ECDSA signatures (Issue #1291)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
