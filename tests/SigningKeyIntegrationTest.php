@@ -242,6 +242,7 @@ class SigningKeyIntegrationTest extends TestCase
         $one = str_pad("\1", $half, "\0", STR_PAD_LEFT);
         $zero = str_repeat("\0", $half);
 
+        /** @var array<string, Closure(string): string> $signatures */
         $signatures = [
             'one octet' => static fn (): string => "\0",
             'too short' => static fn (string $payload): string => substr($sign($payload), 0, -1),

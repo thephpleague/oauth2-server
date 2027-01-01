@@ -134,7 +134,11 @@ final class JwtKey
             }
         }
 
-        self::$signers ??= new WeakMap();
+        if (self::$signers === null) {
+            /** @var WeakMap<CryptKeyInterface, array{string, Signer}> $signers */
+            $signers = new WeakMap();
+            self::$signers = $signers;
+        }
 
         // The contents of a custom key may change, and a private key is not a public key
         $fingerprint = hash('sha256', $name . $contents);
