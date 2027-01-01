@@ -74,7 +74,7 @@ class AuthorizationRequest implements AuthorizationRequestInterface, ResourceInd
      *
      * @var list<non-empty-string>
      */
-    protected array $resources = [];
+    private array $resources = [];
 
     public function getGrantTypeId(): string
     {

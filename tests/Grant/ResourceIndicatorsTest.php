@@ -1376,4 +1376,15 @@ class ResourceIndicatorsTest extends TestCase
 
         self::fail('The request was accepted');
     }
+
+    public function testSubclassOfAuthorizationRequestMayHavePropertyOfTheSameName(): void
+    {
+        $authorizationRequest = new class () extends AuthorizationRequest {
+            public string $resources = 'own';
+        };
+        $authorizationRequest->setResources(['https://api.example.com/']);
+
+        self::assertSame('own', $authorizationRequest->resources);
+        self::assertSame(['https://api.example.com/'], $authorizationRequest->getResources());
+    }
 }
