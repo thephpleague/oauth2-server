@@ -14,10 +14,13 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\Grant;
 
+use DateInterval;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\AuthenticationRequirements;
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\RequestTypes\AuthenticationRequirementsAwareInterface;
@@ -26,9 +29,12 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use LogicException;
 use Psr\Http\Message\ServerRequestInterface;
 
+use function array_diff_key;
 use function array_filter;
 use function explode;
 use function http_build_query;
+use function is_array;
+use function json_decode;
 use function preg_match;
 use function strlen;
 
@@ -49,6 +55,11 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant
     private bool $stepUpAuthenticationEnabled = false;
 
     /**
+     * The authorization request that is being completed, see {@see withAuthorizationRequest()}
+     */
+    private ?AuthorizationRequestInterface $completedAuthorizationRequest = null;
+
+    /**
      * Honour the `acr_values` and `max_age` parameters of authorization
      * requests (RFC 9470). They are ignored without this call.
      *
@@ -61,6 +72,62 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant
     public function enableStepUpAuthentication(): void
     {
         $this->stepUpAuthenticationEnabled = true;
+    }
+
+    /**
+     * Get a copy of the grant that completes this authorization request. It throws a LogicException if an override of
+     * completeAuthorizationRequest() loses something of the request that the code or access token has to keep.
+     */
+    public function withAuthorizationRequest(AuthorizationRequestInterface $authorizationRequest): static
+    {
+        $grant = clone $this;
+        $grant->completedAuthorizationRequest = $authorizationRequest;
+
+        return $grant;
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * @throws LogicException Also if this is an authorization code that lost its authentication context
+     */
+    protected function encrypt(string $unencryptedData): string
+    {
+        if ($this->completedAuthorizationRequest !== null) {
+            $payload = json_decode($unencryptedData, true);
+
+            if (is_array($payload) && isset($payload['auth_code_id'])) {
+                $this->assertAuthenticationContextIsKept(
+                    AuthenticationContext::fromPayload($payload),
+                    $this->completedAuthorizationRequest
+                );
+            }
+        }
+
+        return parent::encrypt($unencryptedData);
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * @throws LogicException Also if an override of completeAuthorizationRequest() lost the authentication context
+     */
+    protected function issueAccessToken(
+        DateInterval $accessTokenTTL,
+        ClientEntityInterface $client,
+        string|null $userIdentifier,
+        array $scopes = []
+    ): AccessTokenEntityInterface {
+        $accessToken = parent::issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+
+        if ($this->completedAuthorizationRequest !== null) {
+            $this->assertAuthenticationContextIsKept(
+                $accessToken instanceof AuthenticationContextAwareInterface ? $accessToken->getAuthenticationContext() : null,
+                $this->completedAuthorizationRequest
+            );
+        }
+
+        return $accessToken;
     }
 
     /**
@@ -161,7 +228,11 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant
 
     /**
      * Check the authentication that the application reported against what the
-     * client asked for, and return it for use in the access token.
+     * client asked for, and return it for use in the access token. An override of
+     * completeAuthorizationRequest() must call this and add the result to the
+     * payload of the authorization code with
+     * {@see AuthenticationContext::toPayload()}, or issue the access token with
+     * issueWithAuthenticationContext().
      *
      * An authentication that is not good enough is an error even if the
      * application did not set a user or an approval, as it may have stopped
@@ -232,5 +303,35 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant
         );
 
         return $context;
+    }
+
+    /**
+     * Notice when an override of completeAuthorizationRequest() leaves out how and when the user authenticated. It has
+     * probably not checked the requirements of the client either.
+     *
+     * @param AuthenticationContext|null $kept What the authorization code or access token has
+     *
+     * @throws LogicException
+     */
+    private function assertAuthenticationContextIsKept(
+        ?AuthenticationContext $kept,
+        AuthorizationRequestInterface $authorizationRequest
+    ): void {
+        if (!$authorizationRequest instanceof AuthenticationRequirementsAwareInterface) {
+            return;
+        }
+
+        $expected = $authorizationRequest->getAuthenticationContext()?->toClaims() ?? [];
+        $claims = $kept?->toClaims() ?? [];
+
+        if (
+            array_diff_key($expected, $claims) !== []
+            || ($claims === [] && $authorizationRequest->getAuthenticationRequirements() !== null)
+        ) {
+            throw new LogicException(
+                'The authentication context of the authorization request was lost. An override of'
+                . ' completeAuthorizationRequest() must use getVerifiedAuthenticationContext()'
+            );
+        }
     }
 }

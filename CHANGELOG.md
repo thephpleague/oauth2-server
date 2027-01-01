@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Access tokens whose entity implements `AuthenticationContextAwareInterface` carry the `acr` and `auth_time` claims, which stay the same when the token is refreshed
 - `ResourceServer::requireAuthentication()` to require certain `acr` values or a maximum authentication age, and `OAuthServerException::insufficientUserAuthentication()` for the challenge
 - `BearerTokenValidator` adds the request attributes `oauth_acr` and `oauth_auth_time` if the token has these claims, and removes them from the request if it does not
+- A `LogicException` if a subclass of `AuthCodeGrant`, `ImplicitGrant` or `BearerTokenResponse` that builds its own authorization code, access token or refresh token payload loses how and when the user authenticated
 
 ### Changed
 

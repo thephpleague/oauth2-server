@@ -31,6 +31,9 @@ use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\ResourceServer;
+use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
+use League\OAuth2\Server\ResponseTypes\RedirectResponse;
+use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\AuthCodeEntity;
 use LeagueTests\Stubs\AuthenticatedAccessTokenEntity;
@@ -41,6 +44,7 @@ use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
 use function array_filter;
@@ -72,6 +76,8 @@ class StepUpAuthenticationTest extends TestCase
     private AccessTokenRepositoryInterface&MockObject $accessTokenRepository;
 
     private bool $entityIsAware = true;
+
+    private ?ResponseTypeInterface $responseType = null;
 
     /**
      * Whether the repository waits for I/O, so that another request can run in the meantime
@@ -163,7 +169,8 @@ class StepUpAuthenticationTest extends TestCase
             $this->accessTokenRepository,
             $scopeRepository,
             'file://' . __DIR__ . '/../Stubs/private.key',
-            $this->encryptionKey
+            $this->encryptionKey,
+            $this->responseType
         );
 
         $authCodeGrant ??= $this->authCodeGrant();
@@ -923,5 +930,147 @@ class StepUpAuthenticationTest extends TestCase
         $this->expectExceptionMessage('must keep the authentication context');
 
         $this->requestToken($server, ['grant_type' => 'authorization_code', 'code' => $code]);
+    }
+
+    /**
+     * A grant that builds its own authorization code, like those that add a nonce for OpenID Connect.
+     */
+    private function customCodeGrant(bool $withContext): AuthCodeGrant
+    {
+        return new class ($this->authCodeRepository, $this->refreshTokenRepository, $withContext) extends AuthCodeGrant {
+            public function __construct(
+                AuthCodeRepositoryInterface $authCodeRepository,
+                RefreshTokenRepositoryInterface $refreshTokenRepository,
+                private bool $withContext
+            ) {
+                parent::__construct($authCodeRepository, $refreshTokenRepository, new DateInterval('PT10M'));
+            }
+
+            public function completeAuthorizationRequest(AuthorizationRequestInterface $authorizationRequest): ResponseTypeInterface
+            {
+                // Other data is none of the business of the library
+                $this->encrypt('nonce');
+                $this->encrypt('{"nonce":"nonce"}');
+
+                $context = $this->withContext ? $this->getVerifiedAuthenticationContext($authorizationRequest) : null;
+                $response = new RedirectResponse();
+                $response->setRedirectUri($this->makeRedirectUri('https://client.example.com/callback', [
+                    'code' => $this->encrypt(json_encode([
+                        'client_id' => 'client',
+                        'redirect_uri' => null,
+                        'auth_code_id' => 'code',
+                        'scopes' => [],
+                        'user_id' => '123',
+                        'expire_time' => time() + 600,
+                        'nonce' => 'nonce',
+                        ...$context?->toPayload() ?? [],
+                    ], JSON_THROW_ON_ERROR)),
+                ]));
+
+                return $response;
+            }
+        };
+    }
+
+    public function testCustomCodeCannotLoseTheContext(): void
+    {
+        $server = $this->server(true, $this->customCodeGrant(false));
+
+        // Without a context there is nothing to lose, so older code keeps working
+        self::assertArrayHasKey('code', $this->complete($server, $this->authorize($server, [])));
+
+        $withContext = $this->authorize($server, []);
+        $this->approve($withContext, null, time());
+        $unmet = $this->authorize($server, ['acr_values' => 'mfa']);
+        $this->approve($unmet, null, null);
+
+        foreach ([$withContext, $unmet, $this->authorize($server, ['max_age' => '5'])] as $request) {
+            try {
+                $this->complete($server, $request);
+                self::fail('The context was lost');
+            } catch (LogicException $exception) {
+                self::assertStringContainsString('getVerifiedAuthenticationContext()', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testCustomCodeKeepsTheContext(): void
+    {
+        $server = $this->server(true, $this->customCodeGrant(true));
+        $request = $this->authorize($server, ['acr_values' => 'mfa', 'max_age' => '60']);
+        // Is changed to the current time
+        $this->approve($request, 'mfa', time() + 30);
+
+        $token = $this->requestToken($server, [
+            'grant_type' => 'authorization_code',
+            'code' => $this->complete($server, $request)['code'],
+        ]);
+
+        self::assertSame('mfa', $this->useToken($token['access_token'])->getAttribute('oauth_acr'));
+    }
+
+    public function testCustomImplicitGrantCannotLoseTheContext(): void
+    {
+        $server = $this->server();
+        $grant = new class (new DateInterval('PT10M')) extends ImplicitGrant {
+            public function completeAuthorizationRequest(AuthorizationRequestInterface $authorizationRequest): ResponseTypeInterface
+            {
+                $accessToken = $this->issueAccessToken(new DateInterval('PT10M'), $authorizationRequest->getClient(), '123');
+                $response = new RedirectResponse();
+                $response->setRedirectUri('https://client.example.com/callback#access_token=' . $accessToken->toString());
+
+                return $response;
+            }
+        };
+        $grant->enableStepUpAuthentication();
+        $server->enableGrantType($grant);
+
+        self::assertArrayHasKey('access_token', $this->complete($server, $this->authorize($server, ['response_type' => 'token'])));
+
+        $request = $this->authorize($server, ['response_type' => 'token', 'acr_values' => 'mfa']);
+        $this->approve($request, 'mfa', null);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('getVerifiedAuthenticationContext()');
+
+        $this->complete($server, $request);
+    }
+
+    public function testCustomResponseCannotLoseTheContext(): void
+    {
+        $createResponse = static fn (bool $withContext): BearerTokenResponse => new class ($withContext) extends BearerTokenResponse {
+            public function __construct(private bool $withContext)
+            {
+            }
+
+            public function generateHttpResponse(ResponseInterface $response): ResponseInterface
+            {
+                $response->getBody()->write(json_encode([
+                    'refresh_token' => $this->encrypt(json_encode([
+                        'refresh_token_id' => 'a',
+                        ...($this->withContext ? $this->getRefreshTokenAuthenticationContext() : []),
+                    ], JSON_THROW_ON_ERROR)),
+                ], JSON_THROW_ON_ERROR));
+
+                return $response;
+            }
+        };
+        $refresh = function (bool $withContext, array $members) use ($createResponse): array {
+            $this->responseType = $createResponse($withContext);
+
+            return $this->decrypt($this->requestToken($this->server(), [
+                'grant_type' => 'refresh_token',
+                'refresh_token' => $this->refreshToken($members),
+            ])['refresh_token']);
+        };
+        $context = ['authentication_context' => ['acr' => 'mfa', 'auth_time' => 1000]];
+
+        self::assertSame(['refresh_token_id' => 'a'], $refresh(false, []));
+        self::assertSame(['refresh_token_id' => 'a'] + $context, $refresh(true, $context));
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('getRefreshTokenAuthenticationContext()');
+
+        $refresh(false, $context);
     }
 }

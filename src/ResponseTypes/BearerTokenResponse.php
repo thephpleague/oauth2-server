@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\ResponseTypes;
 
+use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use LogicException;
@@ -21,6 +22,8 @@ use Psr\Http\Message\ResponseInterface;
 use SensitiveParameter;
 
 use function array_merge;
+use function is_array;
+use function json_decode;
 use function json_encode;
 use function time;
 
@@ -75,7 +78,8 @@ class BearerTokenResponse extends AbstractResponseType
      * The member of the refresh token that holds the `acr` and `auth_time`, so
      * that they stay the same when the access token is renewed (RFC 9470,
      * section 6.1). A subclass that builds its own refresh token payload must
-     * add it, or the next access token will not have them.
+     * add it. Otherwise a LogicException is thrown, because the next access token
+     * would not have them.
      *
      * @return array{authentication_context?: array{acr?: string, auth_time?: int}}
      */
@@ -84,6 +88,32 @@ class BearerTokenResponse extends AbstractResponseType
         return $this->accessToken instanceof AuthenticationContextAwareInterface
             ? $this->accessToken->getAuthenticationContext()?->toPayload() ?? []
             : [];
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * @throws LogicException Also if this is a refresh token that lost its authentication context
+     */
+    protected function encrypt(string $unencryptedData): string
+    {
+        $payload = json_decode($unencryptedData, true);
+
+        if (is_array($payload) && isset($payload['refresh_token_id'])) {
+            $authenticationContext = $this->getRefreshTokenAuthenticationContext();
+
+            if (
+                $authenticationContext !== []
+                && AuthenticationContext::fromPayload($payload)?->toPayload() !== $authenticationContext
+            ) {
+                throw new LogicException(
+                    'The refresh token must keep the authentication context. Add getRefreshTokenAuthenticationContext() to'
+                    . ' its payload'
+                );
+            }
+        }
+
+        return parent::encrypt($unencryptedData);
     }
 
     /**

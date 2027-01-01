@@ -118,8 +118,6 @@ final class AuthenticationContext
     /**
      * The member to add to the payload of an authorization code or a refresh token.
      *
-     * @internal
-     *
      * @return array{authentication_context?: array{acr?: string, auth_time?: int}}
      */
     public function toPayload(): array
