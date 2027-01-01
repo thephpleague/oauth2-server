@@ -341,11 +341,13 @@ final class ProtectedResourceMetadata implements JsonSerializable
                 throw new InvalidArgumentException(sprintf('`%s` cannot have a language tag', $baseName));
             }
 
-            if (!is_string($value)) {
-                throw new InvalidArgumentException(sprintf('`%s` must be a string', $name));
-            }
+            if (!self::isEmpty($value)) {
+                if (!is_string($value)) {
+                    throw new InvalidArgumentException(sprintf('`%s` must be a string', $name));
+                }
 
-            $value = $this->validateLocalizable($baseName, $value);
+                $value = $this->validateLocalizable($baseName, $value);
+            }
         }
 
         try {
@@ -368,7 +370,7 @@ final class ProtectedResourceMetadata implements JsonSerializable
     {
         return array_filter(
             $this->parameters,
-            static fn (mixed $value): bool => !in_array($value, [null, '', []], true)
+            static fn (mixed $value): bool => !self::isEmpty($value)
         );
     }
 
@@ -394,6 +396,11 @@ final class ProtectedResourceMetadata implements JsonSerializable
         return $response
             ->withStatus(200)
             ->withHeader('Content-Type', 'application/json');
+    }
+
+    private static function isEmpty(mixed $value): bool
+    {
+        return in_array($value, [null, '', []], true);
     }
 
     /**

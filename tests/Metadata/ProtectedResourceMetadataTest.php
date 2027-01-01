@@ -89,6 +89,20 @@ class ProtectedResourceMetadataTest extends TestCase
         self::assertSame(['resource' => self::RESOURCE, 'false' => false, 'zero' => 0], $metadata->toArray());
     }
 
+    public function testLocalizedParameterCanBeRemoved(): void
+    {
+        $metadata = new ProtectedResourceMetadata(self::RESOURCE);
+        $before = $metadata->toArray();
+
+        foreach ([null, '', []] as $empty) {
+            $metadata->setAdditionalMember('resource_name#it', 'La mia bella risorsa');
+            self::assertNotSame($before, $metadata->toArray());
+
+            $metadata->setAdditionalMember('resource_name#it', $empty);
+            self::assertSame($before, $metadata->toArray());
+        }
+    }
+
     public function testGenerateHttpResponse(): void
     {
         $metadata = new ProtectedResourceMetadata(self::RESOURCE);
