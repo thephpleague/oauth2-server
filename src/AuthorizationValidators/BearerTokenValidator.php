@@ -35,7 +35,6 @@ use SensitiveParameter;
 use TypeError;
 
 use function date_default_timezone_get;
-use function is_array;
 use function is_string;
 use function preg_replace;
 use function trim;
@@ -141,7 +140,7 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
 
         // Other JWTs may be signed with the same key, e.g. an OpenID Connect ID token. Access tokens always have
         // the "scopes" claim, even if it is empty.
-        if (!is_string($tokenId) || !is_array($claims->get('scopes'))) {
+        if (!is_string($tokenId) || !$claims->has('scopes')) {
             throw OAuthServerException::accessDenied('The token is not an access token');
         }
 
