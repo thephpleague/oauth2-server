@@ -23,6 +23,7 @@ use League\OAuth2\Server\Entities\DeviceCodeEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Exception\UniqueTokenIdentifierConstraintViolationException;
+use League\OAuth2\Server\Repositories\DeviceCodeClaimRepositoryInterface;
 use League\OAuth2\Server\Repositories\DeviceCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenEvent;
@@ -165,6 +166,14 @@ class DeviceCodeGrant extends AbstractGrant
 
         // Finalize the requested scopes
         $finalizedScopes = $this->scopeRepository->finalizeScopes($deviceCodeEntity->getScopes(), $this->getIdentifier(), $client, $deviceCodeEntity->getUserIdentifier());
+
+        // The whole request is known to be valid now, so the code can be used up
+        if (
+            $this->deviceCodeRepository instanceof DeviceCodeClaimRepositoryInterface
+            && $this->deviceCodeRepository->claimDeviceCode($deviceCodeEntity->getIdentifier()) === false
+        ) {
+            throw OAuthServerException::invalidRequest('device_code', 'Device code has been revoked');
+        }
 
         // Issue and persist new access token
         $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $deviceCodeEntity->getUserIdentifier(), $finalizedScopes);

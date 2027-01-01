@@ -15,6 +15,7 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
+use League\OAuth2\Server\Repositories\DeviceCodeClaimRepositoryInterface;
 use League\OAuth2\Server\Repositories\DeviceCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
@@ -454,6 +455,69 @@ class DeviceCodeGrantTest extends TestCase
         $this->expectException(OAuthServerException::class);
 
         $grant->respondToAccessTokenRequest($serverRequest, $responseType, new DateInterval('PT5M'));
+    }
+
+    public function testDeviceCodeIsClaimedOnce(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('foo');
+        $clientRepository = $this->createMock(ClientRepositoryInterface::class);
+        $clientRepository->method('getClientEntity')->willReturn($client);
+
+        $deviceCode = new DeviceCodeEntity();
+        $deviceCode->setIdentifier('code');
+        $deviceCode->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
+        $deviceCode->setClient($client);
+
+        // Concurrent requests: both see an unused code, but only one of them can claim it
+        $deviceCodeRepository = $this->createMockForIntersectionOfInterfaces([
+            DeviceCodeRepositoryInterface::class,
+            DeviceCodeClaimRepositoryInterface::class,
+        ]);
+        $deviceCodeRepository->method('getDeviceCodeEntityByDeviceCode')->willReturn($deviceCode);
+        $deviceCodeRepository->method('isDeviceCodeRevoked')->willReturn(false);
+        $deviceCodeRepository->expects(self::exactly(2))
+            ->method('claimDeviceCode')
+            ->with('code')
+            ->willReturnOnConsecutiveCalls(true, false);
+
+        $accessToken = new AccessTokenEntity();
+        $accessToken->setClient($client);
+        $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
+        $accessTokenRepository->method('getNewToken')->willReturn($accessToken);
+        $accessTokenRepository->expects(self::once())->method('persistNewAccessToken');
+
+        $scopeRepository = $this->createMock(ScopeRepositoryInterface::class);
+        $scopeRepository->method('finalizeScopes')->willReturnArgument(0);
+
+        $grant = new DeviceCodeGrant(
+            $deviceCodeRepository,
+            $this->createMock(RefreshTokenRepositoryInterface::class),
+            new DateInterval('PT10M'),
+            'https://example.com/device'
+        );
+        $grant->setClientRepository($clientRepository);
+        $grant->setAccessTokenRepository($accessTokenRepository);
+        $grant->setScopeRepository($scopeRepository);
+        $grant->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
+
+        $request = (new ServerRequest())->withParsedBody(['device_code' => 'code', 'client_id' => 'foo']);
+
+        // A pending code is not used up by polling
+        try {
+            $grant->respondToAccessTokenRequest($request, new StubResponseType(), new DateInterval('PT5M'));
+            self::fail('The code was not pending');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('authorization_pending', $exception->getErrorType());
+        }
+
+        $deviceCode->setUserIdentifier('user');
+        $deviceCode->setUserApproved(true);
+        $grant->respondToAccessTokenRequest($request, new StubResponseType(), new DateInterval('PT5M'));
+
+        $this->expectExceptionObject(OAuthServerException::invalidRequest('device_code', 'Device code has been revoked'));
+
+        $grant->respondToAccessTokenRequest($request, new StubResponseType(), new DateInterval('PT5M'));
     }
 
     public function testRespondToRequestMissingDeviceCode(): void
