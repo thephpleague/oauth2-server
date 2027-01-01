@@ -33,6 +33,7 @@ use League\OAuth2\Server\RedirectUriValidators\RedirectUriValidator;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
+use League\OAuth2\Server\Repositories\RefreshTokenPolicyInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
@@ -46,6 +47,7 @@ use TypeError;
 
 use function array_filter;
 use function array_key_exists;
+use function array_map;
 use function base64_decode;
 use function bin2hex;
 use function explode;
@@ -498,6 +500,20 @@ abstract class AbstractGrant implements GrantTypeInterface
     protected function issueRefreshToken(AccessTokenEntityInterface $accessToken): ?RefreshTokenEntityInterface
     {
         if ($this->supportsGrantType($accessToken->getClient(), 'refresh_token') === false) {
+            return null;
+        }
+
+        if (
+            $this->refreshTokenRepository instanceof RefreshTokenPolicyInterface
+            && $this->refreshTokenRepository->shouldIssueRefreshToken(
+                $accessToken,
+                array_map(
+                    static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(),
+                    $accessToken->getScopes()
+                ),
+                $this->getIdentifier()
+            ) === false
+        ) {
             return null;
         }
 

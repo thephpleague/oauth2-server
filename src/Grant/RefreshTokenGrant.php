@@ -17,6 +17,7 @@ namespace League\OAuth2\Server\Grant;
 use DateInterval;
 use Exception;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Repositories\RefreshTokenPolicyInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenEvent;
 use League\OAuth2\Server\RequestEvent;
@@ -93,6 +94,9 @@ class RefreshTokenGrant extends AbstractGrant
         if ($refreshToken !== null) {
             $this->getEmitter()->emit(new RequestRefreshTokenEvent(RequestEvent::REFRESH_TOKEN_ISSUED, $request, $refreshToken));
             $responseType->setRefreshToken($refreshToken);
+        } elseif (!$this->revokeRefreshTokens && $this->refreshTokenRepository instanceof RefreshTokenPolicyInterface) {
+            // Without rotation the old token is still valid, and the client could go on refreshing with it
+            $this->refreshTokenRepository->revokeRefreshToken($oldRefreshToken['refresh_token_id']);
         }
 
         return $responseType;
