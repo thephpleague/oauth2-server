@@ -188,9 +188,6 @@ class IssuedAccessTokenValidatorTest extends TestCase
         ];
         yield 'changed claims' => [$headers . '.' . JwtFactory::encode('{"sub":"admin"}') . '.' . $signature];
         yield 'critical header' => [JwtFactory::create([], ['crit' => ['b64'], 'b64' => false])];
-        yield 'expired' => [JwtFactory::create(['exp' => time() - 1])];
-        yield 'not valid yet' => [JwtFactory::create(['nbf' => time() + 100])];
-        yield 'issued in the future' => [JwtFactory::create(['iat' => time() + 100])];
         yield 'date is an object' => [JwtFactory::create(['exp' => ['x' => 1]])];
         yield 'date is text' => [JwtFactory::create(['exp' => 'soon'])];
         yield 'date is infinite' => [JwtFactory::sign('{"alg":"RS256"}', '{"exp":1e999}')];
@@ -224,6 +221,18 @@ class IssuedAccessTokenValidatorTest extends TestCase
     #[DataProvider('invalidTokenProvider')]
     public function testInvalidToken(string $token): void
     {
+        $this->expectException(OAuthServerException::class);
+
+        $this->validate($token);
+    }
+
+    #[TestWith(['exp', -1])]
+    #[TestWith(['nbf', 100])]
+    #[TestWith(['iat', 100])]
+    public function testTokenOutsideOfItsValidityPeriod(string $claim, int $offset): void
+    {
+        $token = JwtFactory::create([$claim => time() + $offset]);
+
         $this->expectException(OAuthServerException::class);
 
         $this->validate($token);
