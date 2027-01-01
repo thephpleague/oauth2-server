@@ -25,6 +25,7 @@ use Lcobucci\JWT\Validation\Constraint\SignedWith;
 use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\CryptTrait;
+use League\OAuth2\Server\DPoP\DPoPTokenBinding;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use Psr\Clock\ClockInterface;
@@ -130,6 +131,9 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
         if ($this->accessTokenRepository->isAccessTokenRevoked($claims->get('jti'))) {
             throw OAuthServerException::accessDenied('Access token has been revoked');
         }
+
+        // A token that is bound to a key must not be usable as a Bearer token, whether DPoP is enabled or not
+        DPoPTokenBinding::check($request, $claims->get('cnf'));
 
         // Return the request with additional attributes
         return $request

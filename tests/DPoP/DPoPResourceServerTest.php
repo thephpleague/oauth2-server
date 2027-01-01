@@ -1,0 +1,473 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LeagueTests\DPoP;
+
+use DateInterval;
+use DateTimeImmutable;
+use Laminas\Diactoros\Response;
+use Laminas\Diactoros\ServerRequest;
+use League\OAuth2\Server\AuthorizationValidators\AuthorizationValidatorInterface;
+use League\OAuth2\Server\CryptKey;
+use League\OAuth2\Server\DPoP\DPoPChallenge;
+use League\OAuth2\Server\DPoP\DPoPProofValidator;
+use League\OAuth2\Server\DPoP\DPoPTokenBinding;
+use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Middleware\ResourceServerMiddleware;
+use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
+use League\OAuth2\Server\ResourceServer;
+use LeagueTests\Stubs\ClientEntity;
+use LeagueTests\Stubs\DPoPAccessTokenEntity;
+use LeagueTests\Stubs\DPoPKey;
+use LeagueTests\Stubs\FixedDPoPNonceRepository;
+use LeagueTests\Stubs\InMemoryDPoPProofRepository;
+use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use stdClass;
+
+use function json_decode;
+
+class DPoPResourceServerTest extends TestCase
+{
+    private const URI = 'https://api.example.com/files';
+    private const CHALLENGE = 'DPoP algs="ES256"';
+    private const INVALID_TOKEN_CHALLENGE = 'DPoP error="invalid_token", error_description="The access token provided '
+        . 'is expired, revoked, malformed, or invalid for other reasons.", algs="ES256"';
+    private const INVALID_PROOF_CHALLENGE = 'DPoP error="invalid_dpop_proof", '
+        . 'error_description="The DPoP proof is missing or invalid.", algs="ES256"';
+
+    private DPoPKey $key;
+
+    private InMemoryDPoPProofRepository $proofRepository;
+
+    private bool $tokenRevoked = false;
+
+    protected function setUp(): void
+    {
+        $this->key = new DPoPKey();
+        $this->proofRepository = new InMemoryDPoPProofRepository();
+    }
+
+    private function createServer(
+        bool $enabled = true,
+        bool $required = false,
+        ?AuthorizationValidatorInterface $validator = null,
+        ?FixedDPoPNonceRepository $nonceRepository = null,
+        DPoPChallenge $challenge = new DPoPChallenge()
+    ): ResourceServer {
+        $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
+        $accessTokenRepository->method('isAccessTokenRevoked')->willReturnCallback(fn (): bool => $this->tokenRevoked);
+
+        $server = new ResourceServer($accessTokenRepository, 'file://' . __DIR__ . '/../Stubs/public.key', $validator);
+
+        if ($enabled) {
+            $server->enableDPoP(
+                new DPoPProofValidator(
+                    $this->proofRepository,
+                    'https://api.example.com',
+                    nonceRepository: $nonceRepository
+                ),
+                $challenge,
+                $required
+            );
+        }
+
+        return $server;
+    }
+
+    private function createToken(?DPoPKey $key, string $lifetime = 'PT1H'): string
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('client');
+
+        $token = new DPoPAccessTokenEntity();
+        $token->setIdentifier('token');
+        $token->setClient($client);
+        $token->setUserIdentifier('user');
+        $token->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
+        $token->setExpiryDateTime(
+            $lifetime === 'expired' ? new DateTimeImmutable('-1 minute') : (new DateTimeImmutable())->add(new DateInterval($lifetime))
+        );
+
+        $thumbprint = $key?->getThumbprint() ?? '';
+
+        if ($thumbprint !== '') {
+            $token->setDPoPKeyThumbprint($thumbprint);
+        }
+
+        return $token->toString();
+    }
+
+    /**
+     * @param string|string[]|null $authorization
+     * @param string|string[]|null $proof
+     */
+    private static function createRequest(string|array|null $authorization, string|array|null $proof = null): ServerRequest
+    {
+        $request = new ServerRequest([], [], self::URI . '?a=b', 'GET');
+
+        if ($authorization !== null) {
+            $request = $request->withHeader('Authorization', $authorization);
+        }
+
+        return $proof === null ? $request : $request->withHeader('DPoP', $proof);
+    }
+
+    private function createBoundRequest(string $token, ?DPoPKey $key = null, string $scheme = 'DPoP'): ServerRequest
+    {
+        return self::createRequest(
+            $scheme . ' ' . $token,
+            ($key ?? $this->key)->createResourceProof('GET', self::URI, $token)
+        );
+    }
+
+    private function assertRejected(
+        ResourceServer $server,
+        ServerRequestInterface $request,
+        string $errorType,
+        ?string $challenge,
+        string $hint = '',
+        int $status = 401
+    ): void {
+        try {
+            $server->validateAuthenticatedRequest($request);
+            self::fail('The request was accepted');
+        } catch (OAuthServerException $exception) {
+            self::assertSame($errorType, $exception->getErrorType());
+            self::assertSame($status, $exception->getHttpStatusCode());
+            self::assertSame($challenge, $exception->getHttpHeaders()['WWW-Authenticate'] ?? null);
+            self::assertStringContainsString($hint, (string) $exception->getHint());
+        }
+
+        self::assertSame([], $this->proofRepository->proofs, 'A rejected request must not use up storage');
+    }
+
+    public function testAcceptsBoundToken(): void
+    {
+        $token = $this->createToken($this->key);
+
+        foreach (['DPoP', 'dpop', 'DPOP'] as $scheme) {
+            $request = $this->createBoundRequest($token, scheme: $scheme);
+            $validated = $this->createServer()->validateAuthenticatedRequest($request);
+
+            self::assertSame('token', $validated->getAttribute('oauth_access_token_id'));
+            self::assertSame('client', $validated->getAttribute('oauth_client_id'));
+            self::assertSame('user', $validated->getAttribute('oauth_user_id'));
+            self::assertSame($this->key->getThumbprint(), $validated->getAttribute('oauth_dpop_jkt'));
+            self::assertArrayNotHasKey(DPoPTokenBinding::class, $validated->getAttributes());
+            self::assertEquals($request->getHeaders(), $validated->getHeaders());
+        }
+    }
+
+    public function testAcceptsBearerTokenNextToDPoP(): void
+    {
+        $token = $this->createToken(null);
+
+        foreach ([self::createRequest('Bearer ' . $token), $this->createBoundRequest($token, scheme: 'Bearer')] as $request) {
+            $validated = $this->createServer()->validateAuthenticatedRequest($request);
+
+            self::assertSame('token', $validated->getAttribute('oauth_access_token_id'));
+            self::assertArrayNotHasKey('oauth_dpop_jkt', $validated->getAttributes());
+            self::assertArrayNotHasKey(DPoPTokenBinding::class, $validated->getAttributes());
+        }
+    }
+
+    public function testAttributesAreTheSameWithoutDPoP(): void
+    {
+        $request = self::createRequest('Bearer ' . $this->createToken(null));
+
+        self::assertSame(
+            ['oauth_access_token_id', 'oauth_client_id', 'oauth_user_id', 'oauth_scopes'],
+            array_keys($this->createServer(false)->validateAuthenticatedRequest($request)->getAttributes())
+        );
+    }
+
+    public function testBoundTokenIsNotABearerToken(): void
+    {
+        $token = $this->createToken($this->key);
+
+        foreach ([true, false] as $enabled) {
+            foreach (
+                [
+                    self::createRequest('Bearer ' . $token),
+                    self::createRequest('bearer ' . $token),
+                    // The validator accepts a token without a scheme
+                    self::createRequest($token),
+                    $this->createBoundRequest($token, scheme: 'Bearer'),
+                ] as $request
+            ) {
+                $this->assertRejected(
+                    $this->createServer($enabled),
+                    $request,
+                    'access_denied',
+                    $enabled ? self::CHALLENGE : null,
+                    'bound to a DPoP key'
+                );
+            }
+        }
+    }
+
+    public function testDPoPSchemeIsRejectedIfNotEnabled(): void
+    {
+        foreach ([$this->createToken($this->key), $this->createToken(null)] as $token) {
+            $this->assertRejected($this->createServer(false), $this->createBoundRequest($token), 'access_denied', null);
+        }
+    }
+
+    public function testUnboundTokenCannotBeUsedWithTheDPoPScheme(): void
+    {
+        $this->assertRejected(
+            $this->createServer(),
+            $this->createBoundRequest($this->createToken(null)),
+            'invalid_token',
+            self::INVALID_TOKEN_CHALLENGE,
+            'not bound'
+        );
+    }
+
+    public function testStolenTokenCannotBeUsedWithAnotherKey(): void
+    {
+        $this->assertRejected(
+            $this->createServer(),
+            $this->createBoundRequest($this->createToken($this->key), new DPoPKey()),
+            'invalid_token',
+            self::INVALID_TOKEN_CHALLENGE,
+            'another DPoP key'
+        );
+    }
+
+    public function testRequiresValidProof(): void
+    {
+        $token = $this->createToken($this->key);
+        $valid = $this->key->createResourceProof('GET', self::URI, $token);
+        $proofs = [
+            'missing' => null,
+            'empty' => '',
+            'two' => [$valid, $this->key->createResourceProof('GET', self::URI, $token)],
+            'without ath' => $this->key->createProof('GET', self::URI),
+            'for another token' => $this->key->createResourceProof('GET', self::URI, $this->createToken($this->key) . 'a'),
+            'for another method' => $this->key->createResourceProof('POST', self::URI, $token),
+            'for another URI' => $this->key->createResourceProof('GET', 'https://api.example.com/other', $token),
+        ];
+
+        foreach ($proofs as $proof) {
+            $this->assertRejected(
+                $this->createServer(),
+                self::createRequest('DPoP ' . $token, $proof),
+                'invalid_dpop_proof',
+                self::INVALID_PROOF_CHALLENGE
+            );
+        }
+    }
+
+    public function testProofCannotBeReplayed(): void
+    {
+        $server = $this->createServer();
+        $request = $this->createBoundRequest($this->createToken($this->key));
+        $server->validateAuthenticatedRequest($request);
+
+        try {
+            $server->validateAuthenticatedRequest($request);
+            self::fail('The proof was accepted twice');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_dpop_proof', $exception->getErrorType());
+            self::assertSame(self::INVALID_PROOF_CHALLENGE, $exception->getHttpHeaders()['WWW-Authenticate']);
+        }
+    }
+
+    public function testInvalidTokens(): void
+    {
+        $token = $this->createToken($this->key);
+
+        foreach ([$this->createToken($this->key, 'expired'), substr($token, 0, -4) . 'AAAA', 'a', 'a.b.c', 'a+/~=='] as $invalid) {
+            $this->assertRejected(
+                $this->createServer(),
+                $this->createBoundRequest($invalid),
+                'invalid_token',
+                self::INVALID_TOKEN_CHALLENGE
+            );
+        }
+
+        $this->tokenRevoked = true;
+        $this->assertRejected(
+            $this->createServer(),
+            $this->createBoundRequest($token),
+            'invalid_token',
+            self::INVALID_TOKEN_CHALLENGE,
+            'revoked'
+        );
+    }
+
+    public function testMalformedCredentials(): void
+    {
+        $token = $this->createToken($this->key);
+        $proof = $this->key->createResourceProof('GET', self::URI, $token);
+
+        foreach (['DPoP', 'DPoP ', 'DPoP a b', 'DPoP ' . $token . ', Bearer ' . $token, 'DPoP "' . $token . '"', "DPoP\t" . $token] as $value) {
+            $this->assertRejected(
+                $this->createServer(),
+                self::createRequest($value, $proof),
+                'invalid_token',
+                self::INVALID_TOKEN_CHALLENGE,
+                'Malformed'
+            );
+        }
+    }
+
+    public function testMultipleCredentials(): void
+    {
+        $token = $this->createToken($this->key);
+
+        $this->assertRejected(
+            $this->createServer(),
+            self::createRequest(
+                ['DPoP ' . $token, 'Bearer ' . $token],
+                $this->key->createResourceProof('GET', self::URI, $token)
+            ),
+            'invalid_request',
+            'DPoP error="invalid_request", error_description="The request is missing a required parameter, includes an '
+            . 'invalid parameter value, includes a parameter more than once, or is otherwise malformed.", algs="ES256"',
+            'Multiple methods',
+            400
+        );
+    }
+
+    public function testRequestWithoutCredentials(): void
+    {
+        $this->assertRejected($this->createServer(), self::createRequest(null), 'access_denied', self::CHALLENGE);
+        $this->assertRejected($this->createServer(false), self::createRequest(null), 'access_denied', null);
+        $this->assertRejected(
+            $this->createServer(challenge: new DPoPChallenge('api', ['read'])),
+            self::createRequest(null),
+            'access_denied',
+            'DPoP realm="api", scope="read", algs="ES256"'
+        );
+    }
+
+    public function testRequired(): void
+    {
+        $server = $this->createServer(required: true);
+
+        foreach ([null, 'Bearer ' . $this->createToken(null), 'Basic YTpi'] as $authorization) {
+            $this->assertRejected($server, self::createRequest($authorization), 'access_denied', self::CHALLENGE, 'DPoP scheme');
+        }
+
+        $validated = $server->validateAuthenticatedRequest($this->createBoundRequest($this->createToken($this->key)));
+        self::assertSame('token', $validated->getAttribute('oauth_access_token_id'));
+    }
+
+    public function testNonce(): void
+    {
+        $middleware = new ResourceServerMiddleware($this->createServer(nonceRepository: new FixedDPoPNonceRepository()));
+        $token = $this->createToken($this->key);
+        $next = static fn (ServerRequestInterface $request, ResponseInterface $response): ResponseInterface => $response;
+
+        $response = $middleware($this->createBoundRequest($token), new Response(), $next);
+        self::assertSame(401, $response->getStatusCode());
+        self::assertSame('nonce-2', $response->getHeaderLine('DPoP-Nonce'));
+        self::assertStringStartsWith('DPoP error="use_dpop_nonce", ', $response->getHeaderLine('WWW-Authenticate'));
+        self::assertSame('use_dpop_nonce', json_decode((string) $response->getBody(), true)['error']);
+
+        $proof = $this->key->createResourceProof('GET', self::URI, $token, ['nonce' => 'nonce-2']);
+        $response = $middleware(self::createRequest('DPoP ' . $token, $proof), new Response(), $next);
+        self::assertSame(200, $response->getStatusCode());
+    }
+
+    public function testValidatorThatIgnoresTheConfirmation(): void
+    {
+        $server = $this->createServer(validator: new class () implements AuthorizationValidatorInterface {
+            public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
+            {
+                return $request;
+            }
+        });
+        $failures = 0;
+
+        foreach (['DPoP', 'Bearer'] as $scheme) {
+            try {
+                $server->validateAuthenticatedRequest(
+                    $this->createBoundRequest($this->createToken($this->key), scheme: $scheme)
+                );
+            } catch (LogicException $exception) {
+                self::assertStringContainsString('DPoPTokenBinding::check()', $exception->getMessage());
+                ++$failures;
+            }
+        }
+
+        self::assertSame(2, $failures);
+        self::assertSame([], $this->proofRepository->proofs);
+    }
+
+    /**
+     * @return iterable<string, array{mixed, bool, bool}>
+     */
+    public static function confirmationProvider(): iterable
+    {
+        $thumbprint = '0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I';
+
+        // Confirmation, accepted with the DPoP scheme, accepted with another scheme
+        yield 'none' => [null, false, true];
+        yield 'other method' => [['x5t#S256' => 'a'], false, true];
+        yield 'bound' => [['jkt' => $thumbprint], true, false];
+        yield 'bound, as an object' => [(object) ['jkt' => $thumbprint], true, false];
+        yield 'empty object' => [new stdClass(), false, true];
+        yield 'another key' => [['jkt' => 'a'], false, false];
+        yield 'empty' => [['jkt' => ''], false, false];
+        yield 'null' => [['jkt' => null], false, false];
+        yield 'array' => [['jkt' => [$thumbprint]], false, false];
+    }
+
+    #[DataProvider('confirmationProvider')]
+    public function testTokenBinding(mixed $confirmation, bool $acceptedWithProof, bool $acceptedWithoutProof): void
+    {
+        $request = self::createRequest(null);
+        $proven = $request->withAttribute(
+            DPoPTokenBinding::class,
+            new DPoPTokenBinding('0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I')
+        );
+        $unproven = $request->withAttribute(DPoPTokenBinding::class, new DPoPTokenBinding(null));
+
+        foreach ([[$proven, $acceptedWithProof], [$unproven, $acceptedWithoutProof], [$request, $acceptedWithoutProof]] as [$request, $accepted]) {
+            try {
+                DPoPTokenBinding::check($request, $confirmation);
+                self::assertTrue($accepted);
+            } catch (OAuthServerException $exception) {
+                self::assertFalse($accepted);
+                self::assertSame('access_denied', $exception->getErrorType());
+            }
+        }
+    }
+
+    public function testErrorsOfACustomValidator(): void
+    {
+        $validator = new class () implements AuthorizationValidatorInterface {
+            public OAuthServerException $exception;
+
+            public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
+            {
+                throw $this->exception;
+            }
+        };
+        $server = $this->createServer(validator: $validator);
+        $request = $this->createBoundRequest($this->createToken($this->key));
+
+        $validator->exception = new OAuthServerException('Not allowed', 1, 'insufficient_scope', 403);
+        $this->assertRejected(
+            $server,
+            $request,
+            'insufficient_scope',
+            'DPoP error="insufficient_scope", error_description="Not allowed", algs="ES256"',
+            status: 403
+        );
+
+        $validator->exception = new OAuthServerException("Not\r\nallowed", 1, 'custom', 401);
+        $this->assertRejected($server, $request, 'custom', 'DPoP error="custom", algs="ES256"');
+
+        $validator->exception = OAuthServerException::serverError('Database');
+        $this->assertRejected($server, $request, 'server_error', null, status: 500);
+    }
+}
