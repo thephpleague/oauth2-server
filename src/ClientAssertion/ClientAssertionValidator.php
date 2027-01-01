@@ -174,7 +174,7 @@ final class ClientAssertionValidator
         $id = $claims['jti'] ?? null;
 
         // The characters of a client identifier, see RFC 6749, appendix A.1
-        if (!is_string($clientId) || preg_match('/\A[\x20-\x7E]+\z/', $clientId) !== 1) {
+        if (!is_string($clientId) || $clientId === '' || preg_match('/\A[\x20-\x7E]+\z/', $clientId) !== 1) {
             throw new InvalidClientAssertionException('The client assertion has no valid `sub`');
         }
 

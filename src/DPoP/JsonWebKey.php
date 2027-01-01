@@ -324,7 +324,7 @@ final class JsonWebKey
 
         $lengthBytes = ltrim(pack('N', $length), "\0");
 
-        return $tag . chr(0x80 | strlen($lengthBytes)) . $lengthBytes . $contents;
+        return $tag . chr(0x80 | (strlen($lengthBytes) & 0x7f)) . $lengthBytes . $contents;
     }
 
     /**
