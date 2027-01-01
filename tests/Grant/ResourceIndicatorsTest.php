@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace LeagueTests\Grant;
 
+use Closure;
 use DateInterval;
 use DateTimeImmutable;
+use Fiber;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use Laminas\Diactoros\StreamFactory;
@@ -47,12 +49,14 @@ use LeagueTests\Stubs\DeviceCodeEntity;
 use LeagueTests\Stubs\RefreshTokenEntity;
 use LeagueTests\Stubs\ResourceRestrictedAccessTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
+use LeagueTests\Stubs\SuspendBeforeIssuingTrait;
 use LeagueTests\Stubs\UserEntity;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\StreamInterface;
 
 use function array_filter;
 use function array_keys;
@@ -64,6 +68,8 @@ use function json_decode;
 use function json_encode;
 use function parse_str;
 use function parse_url;
+use function str_repeat;
+use function strlen;
 use function time;
 
 use const JSON_THROW_ON_ERROR;
@@ -94,6 +100,11 @@ class ResourceIndicatorsTest extends TestCase
      * @var string[]
      */
     private array $revoked = [];
+
+    /**
+     * Called whenever the repository creates an access token
+     */
+    private ?Closure $onNewToken = null;
 
     protected function setUp(): void
     {
@@ -267,6 +278,30 @@ class ResourceIndicatorsTest extends TestCase
 
         self::assertLessThanOrEqual(60, $response['expires_in']);
         self::assertSame([self::A], $this->resourcesOf($response));
+    }
+
+    /**
+     * Run requests at the same time. Whenever one waits, the next one continues.
+     *
+     * @param array<string, Closure(): mixed> $requests
+     *
+     * @return array<string, mixed>
+     */
+    private function runConcurrently(array $requests): array
+    {
+        $fibers = array_map(static fn (Closure $request): Fiber => new Fiber($request), $requests);
+
+        foreach ($fibers as $fiber) {
+            $fiber->start();
+        }
+
+        while ($waiting = array_filter($fibers, static fn (Fiber $fiber): bool => !$fiber->isTerminated())) {
+            foreach ($waiting as $fiber) {
+                $fiber->resume();
+            }
+        }
+
+        return array_map(static fn (Fiber $fiber): mixed => $fiber->getReturn(), $fibers);
     }
 
     public function testFullCodeFlow(): void
@@ -654,6 +689,41 @@ class ResourceIndicatorsTest extends TestCase
         self::assertSame(0, $body->tell());
     }
 
+    /**
+     * Splitting a body of a few megabytes needs more memory than PHP allows by default.
+     */
+    public function testLargeBodyIsRefused(): void
+    {
+        $server = $this->createServer();
+        $request = fn (int $padding): ServerRequest => $this
+            ->tokenRequest(['grant_type' => 'client_credentials', 'resource' => self::A])
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody((new StreamFactory())->createStream(str_repeat('&', $padding) . 'resource=' . self::A));
+
+        $length = 262144 - strlen('resource=' . self::A);
+        $response = $server->respondToAccessTokenRequest($request($length), new Response());
+        self::assertSame([self::A], $this->resourcesOf((array) json_decode((string) $response->getBody(), true)));
+
+        try {
+            $server->respondToAccessTokenRequest($request($length + 1), new Response());
+            self::fail('The body is too large');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_request', $exception->getErrorType());
+            self::assertSame(413, $exception->getHttpStatusCode());
+            self::assertSame(1, $this->persistedAccessTokens);
+        }
+    }
+
+    public function testLargeQueryIsRefused(): void
+    {
+        $uri = (new Uri('https://as.example.com/authorize'))->withQuery(str_repeat('&', 262144) . 'resource=' . self::A);
+
+        $this->expectException(OAuthServerException::class);
+        $this->expectExceptionCode(3);
+
+        $this->createServer()->validateAuthorizationRequest($this->authorizationRequest('code', self::A)->withUri($uri));
+    }
+
     public function testBodyOfAnotherContentTypeIsNotParsed(): void
     {
         $request = $this->tokenRequest(['grant_type' => 'client_credentials', 'resource' => self::B])
@@ -694,6 +764,10 @@ class ResourceIndicatorsTest extends TestCase
         $accessTokens = $this->createMock(AccessTokenRepositoryInterface::class);
         $accessTokens->method('getNewToken')->willReturnCallback(
             function (ClientEntity $client, array $scopes, ?string $userIdentifier): AccessTokenEntityInterface {
+                if ($this->onNewToken !== null) {
+                    ($this->onNewToken)();
+                }
+
                 $accessToken = new $this->accessTokenClass();
                 $accessToken->setClient($client);
 

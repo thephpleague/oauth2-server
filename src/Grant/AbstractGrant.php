@@ -66,6 +66,7 @@ use function preg_match;
 use function random_bytes;
 use function str_contains;
 use function stripos;
+use function strlen;
 use function substr;
 use function trim;
 use function urldecode;
@@ -86,6 +87,11 @@ abstract class AbstractGrant implements GrantTypeInterface
      * Repeated parameters are read from the raw request, where the max_input_vars setting of PHP does not apply.
      */
     protected const MAX_RESOURCE_INDICATORS = 50;
+
+    /**
+     * The size of the query or body that repeated parameters are read from. Splitting needs many times as much memory.
+     */
+    protected const MAX_URL_ENCODED_BYTES = 262144;
 
     protected ClientRepositoryInterface $clientRepository;
 
@@ -640,7 +646,7 @@ abstract class AbstractGrant implements GrantTypeInterface
      * PHP keeps only the last value of `name=a&name=b`. If the raw body is
      * still readable all values are returned, otherwise only the last one.
      *
-     * @throws OAuthServerException When the value is neither null, string, nor array.
+     * @throws OAuthServerException When the value is neither null, string, nor array, or the body is too large.
      *
      * @return string|array<array-key, mixed>|null
      */
@@ -657,7 +663,7 @@ abstract class AbstractGrant implements GrantTypeInterface
      * Retrieve a query string parameter that may be repeated. See
      * {@see getRawRequestParameter()}; the raw query is taken from the URI.
      *
-     * @throws OAuthServerException When the value is neither null, string, nor array.
+     * @throws OAuthServerException When the value is neither null, string, nor array, or the query is too large.
      *
      * @return string|array<array-key, mixed>|null
      */
@@ -695,10 +701,16 @@ abstract class AbstractGrant implements GrantTypeInterface
      * Otherwise the parsed parameters were replaced, e.g. by a middleware, and
      * take precedence.
      *
+     * @throws OAuthServerException If the raw string is too large. Without it the client would not get what it asked for
+     *
      * @return string|list<string>
      */
     private function restoreRepeatedValues(string $parameter, string $parsedValue, string $encoded): string|array
     {
+        if (strlen($encoded) > static::MAX_URL_ENCODED_BYTES) {
+            throw new OAuthServerException('The request is too large.', 3, 'invalid_request', 413);
+        }
+
         $values = [];
 
         foreach (explode('&', $encoded) as $pair) {
@@ -717,6 +729,9 @@ abstract class AbstractGrant implements GrantTypeInterface
         return array_values(array_filter($values, static fn (string $value): bool => $value !== ''));
     }
 
+    /**
+     * Read the raw body, up to just over the allowed size. Empty if it is not available.
+     */
     private function getUrlEncodedBody(ServerRequestInterface $request): string
     {
         $body = $request->getBody();
@@ -731,7 +746,13 @@ abstract class AbstractGrant implements GrantTypeInterface
 
         try {
             $position = $body->tell();
-            $contents = (string) $body;
+            $body->rewind();
+            $contents = '';
+
+            while (strlen($contents) <= static::MAX_URL_ENCODED_BYTES && ($chunk = $body->read(8192)) !== '') {
+                $contents .= $chunk;
+            }
+
             $body->seek($position);
         } catch (RuntimeException) {
             return '';
