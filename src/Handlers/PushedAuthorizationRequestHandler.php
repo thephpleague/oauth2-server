@@ -77,6 +77,11 @@ final class PushedAuthorizationRequestHandler
     private const MAX_PARAMETERS = 200;
 
     /**
+     * The only parameter that a specification allows more than once in an authorization request (RFC 8707 section 2).
+     */
+    private const REPEATABLE_PARAMETER = 'resource';
+
+    /**
      * How many seconds a user may take to log in and decide, after the request URI has expired.
      */
     private const COMPLETION_PERIOD = 3600;
@@ -374,6 +379,9 @@ final class PushedAuthorizationRequestHandler
      * PHP keeps only the last value of `name=a&name=b`, so the parameters are taken from the raw body where possible. The
      * parsed body takes precedence if it differs, as it may have been changed on purpose, e.g. by a middleware.
      *
+     * Repeated parameters are refused (RFC 6749 section 3.1). Otherwise only the last value would be validated, while
+     * others that read the restored request could use the first one.
+     *
      * @throws OAuthServerException
      */
     private function encodeAuthorizationParameters(ServerRequestInterface $request): string
@@ -389,7 +397,20 @@ final class PushedAuthorizationRequestHandler
 
             // PHP changes some names, e.g. "a.b" to "a_b" and "a[]" to "a"
             parse_str($pair, $parsed);
-            $rawPairs[array_key_first($parsed) ?? ''][] = $pair;
+            $parsedName = array_key_first($parsed);
+
+            if ($parsedName === null) {
+                continue;
+            }
+
+            if (isset($rawPairs[$parsedName]) && $parsedName !== self::REPEATABLE_PARAMETER) {
+                throw OAuthServerException::invalidRequest(
+                    (string) $parsedName,
+                    'The `' . urlencode((string) $parsedName) . '` parameter must not be repeated'
+                );
+            }
+
+            $rawPairs[$parsedName][] = $pair;
         }
 
         $encoded = [];

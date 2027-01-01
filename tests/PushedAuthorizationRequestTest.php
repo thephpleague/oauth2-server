@@ -578,8 +578,8 @@ class PushedAuthorizationRequestTest extends TestCase
         $base = http_build_query(self::CONFIDENTIAL);
 
         yield 'long value' => [$base . '&x=' . str_repeat('a', 33000)];
-        yield 'many parameters' => [$base . str_repeat('&a=b', 200)];
-        yield 'many array elements' => [$base . str_repeat('&a[]=b', 200)];
+        yield 'many parameters' => [$base . str_repeat('&resource=b', 200)];
+        yield 'many array elements' => [$base . str_repeat('&resource[]=b', 200)];
     }
 
     #[DataProvider('oversizedProvider')]
@@ -589,7 +589,7 @@ class PushedAuthorizationRequestTest extends TestCase
 
         $this->catchError(fn () => $this->push($this->createServer(), $request), 'invalid_request', 413);
 
-        if (!str_contains($body, '&a=b')) {
+        if (!str_contains($body, '&resource=b')) {
             // The raw body is not always available
             $withoutBody = $request->withBody(new Stream('php://temp', 'r+'));
             $this->catchError(fn () => $this->push($this->createServer(), $withoutBody), 'invalid_request', 413);
@@ -598,9 +598,9 @@ class PushedAuthorizationRequestTest extends TestCase
 
     public function testExtraParametersAreRestoredUnchanged(): void
     {
-        $extra = 'audience=https%3A%2F%2Fa.example%2F&audience=https%3A%2F%2Fb.example%2F%3Fx%3D1%262'
+        $extra = 'resource=https%3A%2F%2Fa.example%2F&resource=https%3A%2F%2Fb.example%2F%3Fx%3D1%262'
             . '&dpop_jkt=0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I&acr_values=urn%3Aa+urn%3Ab&max_age=0'
-            . '&claims=%7B%22id_token%22%3A%7B%22%C3%A9%22%3Anull%7D%7D&list%5B%5D=1&list%5B%5D=2'
+            . '&claims=%7B%22id_token%22%3A%7B%22%C3%A9%22%3Anull%7D%7D&list%5B%5D=1'
             . '&a.b=c&empty=&binary=%FF%00%23&7=seven&space=+x+';
         $server = $this->createServer();
         $requestUri = $this->push($server, $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&' . $extra));
@@ -623,9 +623,9 @@ class PushedAuthorizationRequestTest extends TestCase
 
     public function testChangedParsedBodyTakesPrecedence(): void
     {
-        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&audience=a&audience=b&nonce=1');
+        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=a&resource=b&nonce=1');
         $request = $request->withParsedBody(
-            array_merge(self::CONFIDENTIAL, ['state' => 'changed', 'audience' => 'b', 'max_age' => 60, 'nonce' => null])
+            array_merge(self::CONFIDENTIAL, ['state' => 'changed', 'resource' => 'b', 'max_age' => 60, 'nonce' => null])
         );
         $server = $this->createServer();
 
@@ -637,7 +637,54 @@ class PushedAuthorizationRequestTest extends TestCase
         self::assertSame('changed', $resolved->getQueryParams()['state']);
         self::assertSame('60', $resolved->getQueryParams()['max_age']);
         self::assertArrayNotHasKey('nonce', $resolved->getQueryParams());
-        self::assertStringContainsString('audience=a&audience=b', $resolved->getUri()->getQuery());
+        self::assertStringContainsString('resource=a&resource=b', $resolved->getUri()->getQuery());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function repeatedParameterProvider(): iterable
+    {
+        yield 'redirect_uri' => ['redirect_uri=https%3A%2F%2Fattacker.example%2F'];
+        yield 'same value' => ['response_type=code'];
+        yield 'without a value' => ['state='];
+        yield 'client authentication' => ['client_secret=other'];
+        yield 'encoded name' => ['client%5Fid=other'];
+        yield 'name that PHP changes' => ['client.id=other'];
+        yield 'array' => ['scope%5B%5D=admin'];
+        yield 'unknown to the library' => ['audience=a&audience=b'];
+        yield 'repeated array' => ['list%5B%5D=a&list%5B%5D=b'];
+    }
+
+    #[DataProvider('repeatedParameterProvider')]
+    public function testRepeatedParametersAreRefused(string $repeated): void
+    {
+        $valid = http_build_query(self::CONFIDENTIAL);
+
+        foreach ([$repeated . '&' . $valid, $valid . '&' . $repeated] as $body) {
+            // The parsed body of a valid request, to show that the raw one decides
+            $request = $this->createPushRequest(self::CONFIDENTIAL, $body);
+            $exception = $this->catchError(fn () => $this->push($this->createServer(), $request), 'invalid_request');
+            self::assertStringContainsString('must not be repeated', (string) $exception->getHint());
+        }
+
+        self::assertSame([], $this->repository->payloads);
+    }
+
+    public function testResourceMayBeRepeated(): void
+    {
+        $server = $this->createServer();
+
+        foreach (['resource=a&resource=b', 'resource%5B%5D=a&resource%5B%5D=b'] as $resources) {
+            // Empty pairs are not parameters
+            $body = '&&' . http_build_query(self::CONFIDENTIAL) . '&' . $resources . '&';
+            $resolved = $server->resolvePushedAuthorizationRequest($this->createAuthorizeRequest([
+                'client_id' => 'confidential',
+                'request_uri' => $this->push($server, $this->createRawPushRequest($body)),
+            ]));
+
+            self::assertStringEndsWith('&' . $resources, $resolved->getUri()->getQuery());
+        }
     }
 
     public function testBodyPositionIsKept(): void
