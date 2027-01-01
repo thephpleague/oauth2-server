@@ -422,8 +422,16 @@ class OAuthServerException extends Exception
         }
 
         // The message may come from a custom validator. The description is
-        // optional and also part of the body, so leave it out if it does not fit.
-        $description = BearerChallenge::isValidErrorText($this->getMessage()) ? $this->getMessage() : null;
+        // optional, so leave it out if it does not fit, or if the application
+        // has removed it from the body.
+        $description = $this->getMessage();
+
+        if (
+            !BearerChallenge::isValidErrorText($description)
+            || ($this->getPayload()['error_description'] ?? null) !== $description
+        ) {
+            $description = null;
+        }
 
         return $challenge->toHeaderValue($this->errorType, $description);
     }

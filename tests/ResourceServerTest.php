@@ -202,6 +202,56 @@ class ResourceServerTest extends TestCase
         }
     }
 
+    public function testChangedPayloadIsKept(): void
+    {
+        $original = OAuthServerException::accessDenied('internal hint');
+        $original->setPayload(['error' => 'access_denied', 'trace_id' => '42']);
+        $server = $this->createServer($original);
+        $server->setBearerChallenge(new BearerChallenge('api'));
+
+        $exception = $this->reject($server, $this->bearerRequest());
+
+        self::assertSame(['error' => 'invalid_token', 'trace_id' => '42'], $exception->getPayload());
+        self::assertSame('internal hint', $exception->getHint());
+        self::assertSame($original, $exception->getPrevious());
+        self::assertSame(
+            'Bearer realm="api", error="invalid_token"',
+            $exception->getHttpHeaders()['WWW-Authenticate']
+        );
+
+        $original->setPayload(['error' => 'custom', 'error_description' => 'Custom']);
+
+        self::assertSame(
+            ['error' => 'custom', 'error_description' => 'Custom'],
+            $this->reject($server, $this->bearerRequest())->getPayload()
+        );
+    }
+
+    public function testMessageThatIsNotInThePayloadIsNotSent(): void
+    {
+        $exception = new OAuthServerException('User 42 is banned', 100, 'invalid_token', 401);
+        $exception->setPayload(['error' => 'invalid_token']);
+        $server = $this->createServer($exception);
+        $server->setBearerChallenge(new BearerChallenge('api'));
+
+        self::assertSame(
+            'Bearer realm="api", error="invalid_token"',
+            $this->reject($server, $this->bearerRequest())->getHttpHeaders()['WWW-Authenticate']
+        );
+    }
+
+    public function testSubclassOfTheExceptionIsKept(): void
+    {
+        $original = new class ('Locked', 50, 'access_denied', 401) extends OAuthServerException {
+        };
+        $server = $this->createServer($original);
+        $server->setBearerChallenge(new BearerChallenge('api'));
+
+        self::assertSame($original, $this->reject($server, $this->bearerRequest()));
+        self::assertSame('access_denied', $original->getPayload()['error']);
+        self::assertSame('Bearer realm="api"', $original->getHttpHeaders()['WWW-Authenticate']);
+    }
+
     public function testServerErrorsAndRedirectsAreNotChallenged(): void
     {
         foreach (

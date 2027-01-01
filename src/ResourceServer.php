@@ -75,8 +75,13 @@ class ResourceServer
      * every rejected request.
      *
      * A request with a Bearer token that is denied then fails with the
-     * `invalid_token` error instead of `access_denied`. A request without one
-     * gets a challenge without an error code.
+     * `invalid_token` error instead of `access_denied`. That is a new exception
+     * with the original one as the previous exception. It keeps the hint and a
+     * payload that was changed with setPayload(). A request without a token gets
+     * a challenge without an error code.
+     *
+     * An exception of a subclass of OAuthServerException is never replaced. Use
+     * the error type `invalid_token` in it if the challenge should say so.
      *
      * @throws LogicException If the challenge has no parameters
      */
@@ -117,14 +122,38 @@ class ResourceServer
         if (
             $exception->getErrorType() === 'access_denied'
             && $exception->getHttpStatusCode() === 401
+            // The application may have its own handling for a subclass
+            && $exception::class === OAuthServerException::class
             && $this->hasBearerToken($request)
         ) {
-            return OAuthServerException::invalidToken($exception->getHint(), $challenge, $exception);
+            return $this->createInvalidToken($exception, $challenge);
         }
 
         $exception->setBearerChallenge($exception->getBearerChallenge()?->withDefaults($challenge) ?? $challenge);
 
         return $exception;
+    }
+
+    /**
+     * Keeps a payload that the validator has changed, which may have been done
+     * to hide something such as the hint.
+     */
+    private function createInvalidToken(OAuthServerException $exception, BearerChallenge $challenge): OAuthServerException
+    {
+        $invalidToken = OAuthServerException::invalidToken($exception->getHint(), $challenge, $exception);
+        $payload = $exception->getPayload();
+
+        if (($payload['error'] ?? null) === $exception->getErrorType()) {
+            $payload['error'] = $invalidToken->getErrorType();
+        }
+
+        if (($payload['error_description'] ?? null) === $exception->getMessage()) {
+            $payload['error_description'] = $invalidToken->getMessage();
+        }
+
+        $invalidToken->setPayload($payload);
+
+        return $invalidToken;
     }
 
     /**
