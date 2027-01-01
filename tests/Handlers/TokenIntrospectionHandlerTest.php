@@ -18,9 +18,13 @@ use LeagueTests\Stubs\ClientEntity;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
 
 use function json_decode;
+use function json_encode;
 use function time;
+
+use const JSON_THROW_ON_ERROR;
 
 class TokenIntrospectionHandlerTest extends TestCase
 {
@@ -269,6 +273,43 @@ class TokenIntrospectionHandlerTest extends TestCase
             'exp as a boolean' => ['exp', false],
             'nbf as an array' => ['nbf', [1]],
         ];
+    }
+
+    public function testResponseTypeIsNotSharedBetweenRequests(): void
+    {
+        $handler = new TokenIntrospectionHandler();
+        $handler->setResponseType(new class () implements IntrospectionResponseTypeInterface {
+            /** @var array<string, mixed> */
+            private array $data = [];
+
+            public function setActive(bool $active): void
+            {
+                $this->data['active'] = $active;
+            }
+
+            public function setTokenType(string $tokenType): void
+            {
+                $this->data['type'] = $tokenType;
+            }
+
+            /**
+             * {@inheritdoc}
+             */
+            public function setTokenData(array $tokenData): void
+            {
+                $this->data += $tokenData;
+            }
+
+            public function generateHttpResponse(ResponseInterface $response): ResponseInterface
+            {
+                $response->getBody()->write(json_encode($this->data, flags: JSON_THROW_ON_ERROR));
+
+                return $response;
+            }
+        });
+
+        self::assertSame('access1', $this->introspectClaims([], $handler)['jti']);
+        self::assertSame(['active' => false], $this->introspectClaims(['client_id' => 'client2'], $handler));
     }
 
     /**

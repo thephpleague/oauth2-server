@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Fixed
 
 - A refresh token request with an encrypted payload that is not a refresh token, such as an authorization code, is now rejected with `invalid_grant` instead of causing PHP warnings and errors (PR #XXXX)
+- An access token with a malformed date claim is now rejected with `access_denied` if `lcobucci/jwt` 5.6.0 is installed, instead of causing a `TypeError` (PR #XXXX)
 
 ## [9.5.0] - 2026-11-20
 
