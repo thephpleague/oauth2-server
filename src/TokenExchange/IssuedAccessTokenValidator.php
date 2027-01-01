@@ -49,6 +49,12 @@ use function strtolower;
  * It accepts the JWTs of AccessTokenTrait, and JWTs in the format of RFC 9068.
  * Refresh tokens, ID tokens and other JWTs signed with the same key are
  * rejected.
+ *
+ * Whoever has the private key is taken for this server. If several issuers, for
+ * example the tenants of one installation, share a key pair, their tokens can be
+ * exchanged for each other, although the same user identifier may stand for
+ * different people. Give every issuer its own key pair, or at least set the
+ * expected issuer.
  */
 class IssuedAccessTokenValidator implements TokenValidatorInterface
 {
@@ -65,11 +71,15 @@ class IssuedAccessTokenValidator implements TokenValidatorInterface
      * @param CryptKeyInterface|string $publicKey The RSA public key that belongs to the private key of the server
      * @param DateInterval|null        $leeway    The tolerated difference between the clocks of several servers, for
      *                                            tokens that are not valid yet. Expired tokens are never accepted
+     * @param string|null              $issuer    The only accepted value of the `iss` claim. Tokens without the claim are
+     *                                            then rejected too, and AccessTokenTrait does not set it. By default the
+     *                                            claim is not checked
      */
     public function __construct(
         private AccessTokenRepositoryInterface $accessTokenRepository,
         CryptKeyInterface|string $publicKey,
-        ?DateInterval $leeway = null
+        ?DateInterval $leeway = null,
+        private ?string $issuer = null
     ) {
         if ($publicKey instanceof CryptKeyInterface === false) {
             $publicKey = new CryptKey($publicKey);
@@ -100,6 +110,10 @@ class IssuedAccessTokenValidator implements TokenValidatorInterface
     ): ValidatedToken {
         $jwt = $this->parseVerifiedToken($token);
         $claims = $jwt->claims();
+
+        if ($this->issuer !== null && $claims->get('iss') !== $this->issuer) {
+            throw OAuthServerException::accessDenied('The token was not issued by this authorization server');
+        }
 
         $identifier = $this->getStringClaim($claims, 'jti');
         $subject = $this->getStringClaim($claims, 'sub');

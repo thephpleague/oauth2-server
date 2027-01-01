@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Added
 
 - Token exchange (RFC 8693) with the `TokenExchangeGrant`. The application decides with a `TokenExchangePolicyInterface` which tokens can be exchanged
-- `IssuedAccessTokenValidator` and the `TokenValidatorInterface` to validate the tokens that are exchanged
+- `IssuedAccessTokenValidator` and the `TokenValidatorInterface` to validate the tokens that are exchanged. The validator can be limited to one issuer
 - Optional `DelegatedTokenInterface` and `DelegatedTokenTrait` for access token entities, which add the `act` claim to access tokens. `BearerTokenValidator` passes the claim on as the `oauth_actor` request attribute
 - Optional `MayActTokenInterface` and `MayActTokenTrait` for access token entities, which add the `may_act` claim to access tokens. They are needed to exchange a token that has the claim
 - Optional `ResourceRestrictedTokenInterface` and `ResourceRestrictedTokenTrait` for access token entities, which add the `resource` claim to access tokens

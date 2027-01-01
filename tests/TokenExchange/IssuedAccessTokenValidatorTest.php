@@ -16,6 +16,7 @@ use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\ScopeEntity;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -121,6 +122,40 @@ class IssuedAccessTokenValidatorTest extends TestCase
         self::assertSame(['read', 'write'], $token->getScopes());
         self::assertSame(['https://api.example.com/'], $token->getResources());
         self::assertSame('https://as.example.com', $token->getIssuer());
+    }
+
+    /**
+     * @param array<string, mixed> $claims
+     */
+    #[TestWith([['iss' => 'https://as.example.com'], true])]
+    #[TestWith([['iss' => 'https://as.example.com/'], false])]
+    #[TestWith([['iss' => 'https://tenant-b.example.com'], false])]
+    #[TestWith([['iss' => ['https://as.example.com']], false])]
+    #[TestWith([['iss' => ''], false])]
+    #[TestWith([[], false])]
+    public function testExpectedIssuer(array $claims, bool $accepted): void
+    {
+        $repository = $this->createMock(AccessTokenRepositoryInterface::class);
+        $repository->expects(self::exactly($accepted ? 2 : 0))->method('isAccessTokenRevoked')->willReturn(false);
+        $validator = new IssuedAccessTokenValidator(
+            $repository,
+            'file://' . __DIR__ . '/../Stubs/public.key',
+            issuer: 'https://as.example.com'
+        );
+        $tokens = [
+            JwtFactory::create($claims),
+            JwtFactory::create($claims + ['client_id' => 'frontend', 'scope' => 'read'], ['typ' => 'at+jwt']),
+        ];
+
+        foreach ($tokens as $token) {
+            try {
+                self::assertSame('user1', $validator->validateToken($token, new ServerRequest())->getSubject());
+                self::assertTrue($accepted, 'The token was accepted');
+            } catch (OAuthServerException $exception) {
+                self::assertFalse($accepted, 'The token was rejected');
+                self::assertSame('The token was not issued by this authorization server', $exception->getHint());
+            }
+        }
     }
 
     public function testConfirmationOfAnyTypeMeansBound(): void
