@@ -7,6 +7,7 @@ namespace LeagueTests\Exception;
 use Exception;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
+use League\OAuth2\Server\BearerChallenge;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\AbstractGrant;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
@@ -161,6 +162,17 @@ class OAuthServerExceptionTest extends TestCase
             . 'or invalid for other reasons."',
             $exception->getHttpHeaders()['WWW-Authenticate']
         );
+    }
+
+    public function testEmptyChallengeWithoutErrorIsNotSent(): void
+    {
+        foreach ([OAuthServerException::accessDenied(), new OAuthServerException('message', 100, '', 401)] as $exception) {
+            $exception->setBearerChallenge(new BearerChallenge());
+            $response = $exception->generateHttpResponse(new Response());
+
+            self::assertSame(401, $response->getStatusCode());
+            self::assertFalse($response->hasHeader('WWW-Authenticate'));
+        }
     }
 
     public function testAccessDeniedHasNoChallengeByDefault(): void

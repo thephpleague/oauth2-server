@@ -186,6 +186,22 @@ class ResourceServerTest extends TestCase
         );
     }
 
+    /**
+     * The same exception results in a normal response without a challenge.
+     */
+    public function testErrorTypeThatIsNotAllowedInTheHeaderIsLeftOut(): void
+    {
+        foreach (['', 'a "b"', 'a\\b', "a\r\nX-Injected: 1", 'é'] as $errorType) {
+            $server = $this->createServer(new OAuthServerException('message', 100, $errorType, 401));
+            $server->setBearerChallenge(new BearerChallenge('api'));
+            $response = $this->reject($server, $this->bearerRequest())->generateHttpResponse(new Response());
+
+            self::assertSame(401, $response->getStatusCode());
+            self::assertSame(['Bearer realm="api"'], $response->getHeader('WWW-Authenticate'));
+            self::assertSame($errorType, $this->decode($response)['error']);
+        }
+    }
+
     public function testServerErrorsAndRedirectsAreNotChallenged(): void
     {
         foreach (

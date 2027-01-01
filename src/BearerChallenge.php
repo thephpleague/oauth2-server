@@ -67,6 +67,11 @@ final class BearerChallenge
         return preg_match('/\A[\x20-\x21\x23-\x5B\x5D-\x7E]+\z/', $value) === 1;
     }
 
+    public function isEmpty(): bool
+    {
+        return $this->realm === null && $this->resourceMetadataUrl === null && $this->scopes === [];
+    }
+
     /**
      * Returns a challenge that takes every parameter this one lacks from the
      * given challenge.

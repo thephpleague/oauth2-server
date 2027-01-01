@@ -400,19 +400,25 @@ class OAuthServerException extends Exception
 
             $headers['WWW-Authenticate'] = $authScheme . ' realm="OAuth"';
         } elseif ($this->bearerChallenge !== null) {
-            $headers['WWW-Authenticate'] = $this->getBearerChallengeHeader($this->bearerChallenge);
+            $header = $this->getBearerChallengeHeader($this->bearerChallenge);
+
+            if ($header !== null) {
+                $headers['WWW-Authenticate'] = $header;
+            }
         }
 
         return $headers;
     }
 
-    private function getBearerChallengeHeader(BearerChallenge $challenge): string
+    private function getBearerChallengeHeader(BearerChallenge $challenge): ?string
     {
-        // `access_denied` is not an error code of RFC 6750. It remains when the
+        // `access_denied` is not an error code of RFC 6750. It is used when the
         // request had no token, in which case no error information should be
-        // included in the challenge (section 3.1).
-        if ($this->errorType === 'access_denied') {
-            return $challenge->toHeaderValue();
+        // included in the challenge (section 3.1). The error type of a custom
+        // exception may have characters that are not allowed in the header.
+        if ($this->errorType === 'access_denied' || !BearerChallenge::isValidErrorText($this->errorType)) {
+            // A challenge needs at least one parameter
+            return $challenge->isEmpty() ? null : $challenge->toHeaderValue();
         }
 
         // The message may come from a custom validator. The description is
