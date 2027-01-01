@@ -68,7 +68,7 @@ class AuthorizationRequest implements AuthorizationRequestInterface, PushedAutho
     /**
      * The request URI of a pushed authorization request
      */
-    protected ?string $pushedRequestUri = null;
+    private ?string $pushedRequestUri = null;
 
     public function getGrantTypeId(): string
     {
