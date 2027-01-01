@@ -6,6 +6,7 @@ namespace LeagueTests\AuthorizationValidators;
 
 use DateInterval;
 use DateTimeImmutable;
+use InvalidArgumentException;
 use Laminas\Diactoros\ServerRequest;
 use Lcobucci\JWT\Configuration;
 use Lcobucci\JWT\Signer\Key\InMemory;
@@ -15,6 +16,7 @@ use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
@@ -205,5 +207,78 @@ class BearerTokenValidatorTest extends TestCase
         $validRequest = $bearerTokenValidator->validateAuthorization($request);
 
         self::assertArrayHasKey('authorization', $validRequest->getHeaders());
+    }
+
+    /**
+     * @return iterable<string, array{mixed, string[]|null, bool}>
+     */
+    public static function provideResourceClaims(): iterable
+    {
+        $api = 'https://api.example.com/';
+        $other = 'https://other.example.com/';
+
+        yield 'not configured, no resource' => [null, null, true];
+        yield 'not configured, any resource' => [[$other], null, true];
+        yield 'bound' => [[$api], [$api], true];
+        yield 'bound, claim is a string' => [$api, [$api], true];
+        yield 'bound to several' => [[$other, $api], [$api], true];
+        yield 'bound to an alias' => [[$api], ['urn:example:api', $api], true];
+        yield 'no resource' => [null, [$api], false];
+        yield 'empty resource' => [[], [$api], false];
+        yield 'other resource' => [[$other], [$api], false];
+        yield 'no prefix match' => [[$api . 'v1'], [$api], false];
+        yield 'no normalization' => [['https://API.example.com'], [$api], false];
+        yield 'no type juggling' => [[true, 0], [$api], false];
+    }
+
+    /**
+     * @param string[]|null $resourceIdentifiers
+     */
+    #[DataProvider('provideResourceClaims')]
+    public function testResourceIdentifiers(mixed $claim, ?array $resourceIdentifiers, bool $accepted): void
+    {
+        $validator = new BearerTokenValidator($this->createMock(AccessTokenRepositoryInterface::class));
+        $validator->setPublicKey(new CryptKey('file://' . __DIR__ . '/../Stubs/public.key'));
+
+        if ($resourceIdentifiers !== null) {
+            $validator->setResourceIdentifiers($resourceIdentifiers);
+        }
+
+        $key = InMemory::file(__DIR__ . '/../Stubs/private.key');
+        $builder = Configuration::forAsymmetricSigner(new Sha256(), $key, $key)->builder()
+            ->permittedFor('client-id')
+            ->identifiedBy('token-id')
+            ->relatedTo('user-id')
+            ->withClaim('scopes', []);
+
+        if ($claim !== null) {
+            $builder = $builder->withClaim('resource', $claim);
+        }
+
+        $request = (new ServerRequest())
+            ->withHeader('authorization', 'Bearer ' . $builder->getToken(new Sha256(), $key)->toString());
+
+        if (!$accepted) {
+            $this->expectException(OAuthServerException::class);
+            $this->expectExceptionCode(9);
+        }
+
+        $attribute = $validator->validateAuthorization($request)->getAttribute('oauth_resource_indicators');
+
+        self::assertSame($claim === null ? null : (array) $claim, $attribute);
+    }
+
+    /**
+     * @param string[] $resourceIdentifiers
+     */
+    #[TestWith([[]])]
+    #[TestWith([['https://api.example.com/', '']])]
+    public function testResourceIdentifiersCannotBeEmpty(array $resourceIdentifiers): void
+    {
+        $validator = new BearerTokenValidator($this->createMock(AccessTokenRepositoryInterface::class));
+
+        $this->expectException(InvalidArgumentException::class);
+
+        $validator->setResourceIdentifiers($resourceIdentifiers);
     }
 }

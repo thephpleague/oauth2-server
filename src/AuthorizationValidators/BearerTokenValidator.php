@@ -15,6 +15,7 @@ namespace League\OAuth2\Server\AuthorizationValidators;
 use DateInterval;
 use DateTimeImmutable;
 use DateTimeZone;
+use InvalidArgumentException;
 use Lcobucci\JWT\Configuration;
 use Lcobucci\JWT\Exception;
 use Lcobucci\JWT\Signer\Key\InMemory;
@@ -32,7 +33,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 
 use function date_default_timezone_get;
-use function is_array;
+use function in_array;
 use function preg_replace;
 use function trim;
 
@@ -44,8 +45,33 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
 
     private Configuration $jwtConfiguration;
 
+    /**
+     * @var string[]
+     */
+    private array $resourceIdentifiers = [];
+
     public function __construct(private AccessTokenRepositoryInterface $accessTokenRepository, private ?DateInterval $jwtValidAtDateLeeway = null)
     {
+    }
+
+    /**
+     * Only accept access tokens that are bound to this resource server, i.e.
+     * to at least one of the given RFC 8707 resource identifiers. Tokens
+     * without any resource are rejected too. Identifiers are compared as exact
+     * strings, so list every form that clients may request.
+     *
+     * Without this call the resources of a token are not checked, only exposed
+     * as the `oauth_resource_indicators` request attribute.
+     *
+     * @param string[] $resourceIdentifiers
+     */
+    public function setResourceIdentifiers(array $resourceIdentifiers): void
+    {
+        if ($resourceIdentifiers === [] || in_array('', $resourceIdentifiers, true)) {
+            throw new InvalidArgumentException('At least one resource identifier is required, and none may be empty');
+        }
+
+        $this->resourceIdentifiers = $resourceIdentifiers;
     }
 
     /**
@@ -132,6 +158,12 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
             throw OAuthServerException::accessDenied('Access token has been revoked');
         }
 
+        $resources = (array) $claims->get('resource', []);
+
+        if ($this->resourceIdentifiers !== [] && !$this->isBoundToThisServer($resources)) {
+            throw OAuthServerException::accessDenied('Access token is not intended for this resource server');
+        }
+
         // Return the request with additional attributes
         $request = $request
             ->withAttribute('oauth_access_token_id', $claims->get('jti'))
@@ -141,10 +173,23 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
 
         // RFC 8707: Attach resource indicators if present
         if ($claims->has('resource')) {
-            $resource = $claims->get('resource');
-            $request = $request->withAttribute('oauth_resource_indicators', is_array($resource) ? $resource : [$resource]);
+            $request = $request->withAttribute('oauth_resource_indicators', $resources);
         }
 
         return $request;
+    }
+
+    /**
+     * @param array<array-key, mixed> $resources
+     */
+    private function isBoundToThisServer(array $resources): bool
+    {
+        foreach ($resources as $resource) {
+            if (in_array($resource, $this->resourceIdentifiers, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
