@@ -304,6 +304,82 @@ class ResourceIndicatorsTest extends TestCase
         return array_map(static fn (Fiber $fiber): mixed => $fiber->getReturn(), $fibers);
     }
 
+    public function testConcurrentRequestsDoNotShareResources(): void
+    {
+        $server = $this->createServer();
+        $grant = new class () extends ClientCredentialsGrant {
+            use SuspendBeforeIssuingTrait;
+        };
+        $server->enableGrantType($grant);
+
+        $request = fn (array $body): Closure => fn (): mixed => $this->resourcesOf(
+            $this->requestToken($server, $body + ['grant_type' => 'client_credentials'])
+        );
+
+        self::assertSame(['a' => [self::A], 'none' => null, 'b' => [self::B]], $this->runConcurrently([
+            'a' => $request(['resource' => self::A]),
+            'none' => $request([]),
+            'b' => $request(['resource' => self::B]),
+        ]));
+    }
+
+    public function testConcurrentAuthorizationsDoNotShareResources(): void
+    {
+        $server = $this->createServer();
+        $grant = new class (new DateInterval('PT10M')) extends ImplicitGrant {
+            use SuspendBeforeIssuingTrait;
+        };
+        $server->enableGrantType($grant);
+
+        $complete = function (string $resource) use ($server): Closure {
+            $authRequest = $server->validateAuthorizationRequest($this->authorizationRequest('token', $resource));
+            $authRequest->setUser(new UserEntity());
+            $authRequest->setAuthorizationApproved(true);
+
+            return function () use ($server, $authRequest): mixed {
+                $location = $server->completeAuthorizationRequest($authRequest, new Response())->getHeaderLine('Location');
+                parse_str((string) parse_url($location, PHP_URL_FRAGMENT), $response);
+
+                return $this->resourcesOf($response);
+            };
+        };
+
+        self::assertSame(['a' => [self::A], 'none' => null, 'b' => [self::B]], $this->runConcurrently([
+            'a' => $complete(self::A),
+            'none' => $complete(''),
+            'b' => $complete(self::B),
+        ]));
+    }
+
+    public function testRepositoryThatWaitsDoesNotMixUpResourcesOfASharedGrant(): void
+    {
+        $grant = new ClientCredentialsGrant();
+        $this->createServer()->enableGrantType($grant);
+        $this->onNewToken = static function (): void {
+            Fiber::suspend();
+        };
+
+        // Without the server there are no copies of the grant
+        $request = fn (array $body): Closure => function () use ($grant, $body): mixed {
+            $responseType = new BearerTokenResponse();
+            $grant->respondToAccessTokenRequest(
+                $this->tokenRequest($body + ['grant_type' => 'client_credentials']),
+                $responseType,
+                new DateInterval('PT1H')
+            );
+
+            return $this->resourcesOf(
+                (array) json_decode((string) $responseType->generateHttpResponse(new Response())->getBody(), true)
+            );
+        };
+
+        self::assertSame(['a' => [self::A], 'none' => null, 'b' => [self::B]], $this->runConcurrently([
+            'a' => $request(['resource' => self::A]),
+            'none' => $request([]),
+            'b' => $request(['resource' => self::B]),
+        ]));
+    }
+
     public function testFullCodeFlow(): void
     {
         $server = $this->createServer();

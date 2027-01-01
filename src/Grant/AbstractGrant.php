@@ -852,12 +852,15 @@ abstract class AbstractGrant implements GrantTypeInterface
     ): AccessTokenEntityInterface {
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
+        // Read this before the repository is called, which may let another request run if the grant is shared
+        $resources = $this->accessTokenResources;
+
         $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
         $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
 
-        if ($this->accessTokenResources !== []) {
-            $this->requireResourceSupport($accessToken)->setResources($this->accessTokenResources);
+        if ($resources !== []) {
+            $this->requireResourceSupport($accessToken)->setResources($resources);
         }
 
         while ($maxGenerationAttempts-- > 0) {
