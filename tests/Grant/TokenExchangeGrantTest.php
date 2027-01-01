@@ -1151,7 +1151,8 @@ class TokenExchangeGrantTest extends TestCase
             'resources' => TokenExchangeApproval::impersonation()->withResources([self::API]),
         ];
 
-        foreach ($approvals as $approval) {
+        foreach ($approvals as $nextApproval) {
+            $approval = $nextApproval;
             $exception = $this->assertRefused('server_error', $grant);
 
             self::assertInstanceOf(LogicException::class, $exception->getPrevious());
