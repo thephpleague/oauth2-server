@@ -24,6 +24,7 @@ use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\CustomCryptKey;
 use LeagueTests\Stubs\KeyPair;
+use LeagueTests\Stubs\PemBundle;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\SelfSigningAccessTokenEntity;
 use LogicException;
@@ -301,6 +302,29 @@ class SigningKeyIntegrationTest extends TestCase
             }
 
             self::fail('The key was accepted');
+        }
+    }
+
+    /**
+     * Files with both parts of the key pair, such as a certificate and its key, are common. Encrypted private keys are
+     * tested in JwtKeyTest, where OpenSSL can't block the tests with a question for the pass phrase.
+     */
+    public function testKeyFileWithBothPartsWorksOnBothServers(): void
+    {
+        $repository = self::createStub(AccessTokenRepositoryInterface::class);
+        $repository->method('isAccessTokenRevoked')->willReturn(false);
+
+        foreach (PemBundle::all() as $name => $bundle) {
+            if ($bundle->isEncrypted) {
+                continue;
+            }
+
+            $token = $this->issueToken($bundle->contents, new AccessTokenEntity());
+            $request = (new ResourceServer($repository, $bundle->contents))->validateAuthenticatedRequest(
+                (new ServerRequest())->withHeader('Authorization', 'Bearer ' . $token)
+            );
+
+            self::assertSame('client', $request->getAttribute('oauth_client_id'), $name);
         }
     }
 

@@ -9,12 +9,17 @@ use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\JwtKey;
 use LeagueTests\Stubs\CustomCryptKey;
 use LeagueTests\Stubs\KeyPair;
+use LeagueTests\Stubs\PemBundle;
+use LeagueTests\Stubs\Terminal;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use WeakReference;
 
+use function base64_encode;
+use function implode;
+use function json_encode;
 use function openssl_pkey_export;
 use function openssl_pkey_get_private;
 use function strlen;
@@ -194,11 +199,6 @@ class JwtKeyTest extends TestCase
         ];
         yield 'RSA private key' => [KeyPair::rsa()->private, 'Public key could not be read'];
         yield 'EC private key' => [KeyPair::ec('prime256v1')->private, 'Public key could not be read'];
-        // On a terminal, OpenSSL would ask for the pass phrase
-        yield 'encrypted private key' => [
-            self::encrypt(KeyPair::rsa()->private, 'secret'),
-            'Public key could not be read',
-        ];
         yield 'not a key' => [
             "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n",
             'Public key could not be read',
@@ -288,6 +288,60 @@ class JwtKeyTest extends TestCase
         $this->expectExceptionMessage('Public key could not be read');
 
         JwtKey::forVerification($key);
+    }
+
+    public function testPublicKeyThatWasUsedIsStillNotAPrivateKey(): void
+    {
+        $key = new CryptKey(KeyPair::ec('prime256v1')->public);
+
+        JwtKey::forVerification($key);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Private key could not be read');
+
+        JwtKey::forSigning($key);
+    }
+
+    /**
+     * OpenSSL must not see an encrypted private key when it looks for a public key, or it asks for the pass phrase.
+     */
+    public function testEncryptedPrivateKeyNextToThePublicKey(): void
+    {
+        $arguments = [];
+        $expected = [];
+
+        foreach (PemBundle::all() as $name => $bundle) {
+            if ($bundle->isEncrypted) {
+                $signing = JwtKey::forSigning(new CustomCryptKey($bundle->contents, PemBundle::PASS_PHRASE));
+                $signature = base64_encode($signing->signer->sign('payload', $signing->key));
+                $arguments[] = [$name, $bundle->contents, $signature];
+                $expected[] = $name . ': valid signature';
+            }
+        }
+
+        $arguments[] = ['alone', self::encrypt(KeyPair::rsa()->private, 'secret'), ''];
+        $expected[] = 'alone: Public key could not be read';
+
+        $output = Terminal::run(
+            <<<'PHP'
+                foreach (json_decode($argv[2], true) as [$name, $contents, $signature]) {
+                    try {
+                        $key = League\OAuth2\Server\JwtKey::forVerification(new LeagueTests\Stubs\CustomCryptKey($contents));
+                        $isValid = $key->signer->verify(base64_decode($signature), 'payload', $key->key);
+                        echo $name, ': ', $isValid ? 'valid' : 'invalid', " signature\n";
+                    } catch (LogicException $exception) {
+                        echo $name, ': ', $exception->getMessage(), "\n";
+                    }
+                }
+                PHP,
+            json_encode($arguments, JSON_THROW_ON_ERROR)
+        );
+
+        if ($output === null) {
+            self::markTestSkipped('There is no terminal that OpenSSL could ask on');
+        }
+
+        self::assertSame(implode("\n", $expected), $output);
     }
 
     public function testContentsAreReadOnceAndTheKeyIsNotKept(): void

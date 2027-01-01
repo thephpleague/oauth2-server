@@ -126,9 +126,12 @@ final class JwtKey
             throw new RuntimeException($name . ' is empty');
         }
 
-        // OpenSSL would ask for the pass phrase on the terminal if it looked for a public key in here
-        if (!$private && str_contains($contents, 'PRIVATE KEY-----')) {
-            throw new LogicException($name . ' could not be read');
+        if (!$private) {
+            $contents = PublicKeyPem::fromContents($contents);
+
+            if ($contents === '') {
+                throw new LogicException($name . ' could not be read');
+            }
         }
 
         self::$signers ??= new WeakMap();
