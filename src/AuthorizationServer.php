@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server;
 
+use Closure;
 use DateInterval;
 use Defuse\Crypto\Key;
 use League\OAuth2\Server\DPoP\DPoPProof;
@@ -187,10 +188,11 @@ class AuthorizationServer implements EmitterAwareInterface
             }
 
             $responseType = $this->getResponseType();
-            $dpopProof = $this->validateDPoPProof($request);
+            $dpopProof = $this->checkDPoPProof($request);
 
             if ($dpopProof !== null) {
-                $grantType = $this->withDPoP($grantType, $dpopProof);
+                $claimProof = $this->createDPoPProofClaim($dpopProof);
+                $grantType = $this->withDPoP($grantType, $dpopProof->keyThumbprint, $claimProof);
                 $this->setDPoPKeyThumbprint($responseType, $dpopProof);
             }
 
@@ -199,6 +201,13 @@ class AuthorizationServer implements EmitterAwareInterface
                 $responseType,
                 $this->grantTypeAccessTokenTTL[$grantType->getIdentifier()]
             );
+
+            if ($dpopProof === null) {
+                return $tokenResponse->generateHttpResponse($response);
+            }
+
+            // In case the grant has not done it. A proof must never be accepted without this
+            $claimProof();
 
             return $this->addDPoPNonce($tokenResponse->generateHttpResponse($response), $dpopProof);
         }
@@ -262,9 +271,12 @@ class AuthorizationServer implements EmitterAwareInterface
     }
 
     /**
+     * Check the proof without using it up. That is left to the grant, which knows when the client is authenticated:
+     * otherwise anyone could fill the storage.
+     *
      * @throws OAuthServerException
      */
-    private function validateDPoPProof(ServerRequestInterface $request): ?DPoPProof
+    private function checkDPoPProof(ServerRequestInterface $request): ?DPoPProof
     {
         if ($this->dpopProofValidator === null) {
             return null;
@@ -276,21 +288,44 @@ class AuthorizationServer implements EmitterAwareInterface
                 : null;
         }
 
-        return $this->dpopProofValidator->validate($request);
+        return $this->dpopProofValidator->check($request);
     }
 
-    private function withDPoP(GrantTypeInterface $grantType, ?DPoPProof $dpopProof = null): GrantTypeInterface
+    /**
+     * @return Closure(): void Uses up the proof on the first successful call
+     */
+    private function createDPoPProofClaim(DPoPProof $dpopProof): Closure
     {
+        $proofValidator = $this->dpopProofValidator ?? throw new LogicException('DPoP is not enabled');
+        $claimed = false;
+
+        return static function () use ($proofValidator, $dpopProof, &$claimed): void {
+            if ($claimed === false) {
+                $proofValidator->claim($dpopProof);
+                $claimed = true;
+            }
+        };
+    }
+
+    /**
+     * @param non-empty-string|null  $keyThumbprint
+     * @param (Closure(): void)|null $claimProof
+     */
+    private function withDPoP(
+        GrantTypeInterface $grantType,
+        ?string $keyThumbprint = null,
+        ?Closure $claimProof = null
+    ): GrantTypeInterface {
         if ($this->dpopProofValidator === null) {
             return $grantType;
         }
 
         if ($grantType instanceof DPoPGrantTypeInterface) {
-            return $grantType->withDPoP($this->dpopRequired, $dpopProof?->keyThumbprint);
+            return $grantType->withDPoP($this->dpopRequired, $keyThumbprint, $claimProof);
         }
 
         // The client would get a token that is not bound to its key
-        return $dpopProof === null ? $grantType : throw new LogicException(
+        return $keyThumbprint === null ? $grantType : throw new LogicException(
             'The grant type must implement ' . DPoPGrantTypeInterface::class . ' to support DPoP'
         );
     }
@@ -309,12 +344,8 @@ class AuthorizationServer implements EmitterAwareInterface
     /**
      * Supply a new nonce with a successful response, which saves the client an extra request (RFC 9449, section 8.2).
      */
-    private function addDPoPNonce(ResponseInterface $response, ?DPoPProof $dpopProof): ResponseInterface
+    private function addDPoPNonce(ResponseInterface $response, DPoPProof $dpopProof): ResponseInterface
     {
-        if ($dpopProof === null) {
-            return $response;
-        }
-
         $nonce = $this->dpopProofValidator?->getNonce();
 
         return $nonce === null || $nonce === $dpopProof->nonce ? $response : $response->withHeader('DPoP-Nonce', $nonce);

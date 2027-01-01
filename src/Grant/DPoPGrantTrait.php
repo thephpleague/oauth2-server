@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\Grant;
 
+use Closure;
 use League\OAuth2\Server\DPoP\JsonWebKey;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
@@ -41,14 +42,20 @@ trait DPoPGrantTrait
     private ?string $dpopKeyThumbprint = null;
 
     /**
+     * @var (Closure(): void)|null
+     */
+    private ?Closure $claimDPoPProof = null;
+
+    /**
      * {@inheritdoc}
      */
-    public function withDPoP(bool $required, ?string $keyThumbprint = null): static
+    public function withDPoP(bool $required, ?string $keyThumbprint = null, ?Closure $claimProof = null): static
     {
         $grant = clone $this;
         $grant->dpopEnabled = true;
         $grant->dpopRequired = $required;
         $grant->dpopKeyThumbprint = $keyThumbprint;
+        $grant->claimDPoPProof = $claimProof;
 
         return $grant;
     }
@@ -63,12 +70,14 @@ trait DPoPGrantTrait
     }
 
     /**
-     * Find out whether an access token can be issued as far as DPoP is concerned. Call this before anything is used up
-     * or revoked.
+     * Find out whether an access token can be issued as far as DPoP is concerned, and use up the proof. Call this when
+     * everything else has been checked, and before anything is used up or revoked.
+     *
+     * issueAccessToken() does the same, but it may be overridden, and the grant may have used something up by then.
      *
      * @param ScopeEntityInterface[] $scopes
      *
-     * @throws OAuthServerException If the client has to use DPoP and didn't
+     * @throws OAuthServerException If the client has to use DPoP and didn't, or if the proof has been used before
      * @throws LogicException       If the access token entity does not support DPoP
      */
     protected function assertTokenCanBeIssued(ClientEntityInterface $client, array $scopes, ?string $userIdentifier): void
@@ -77,7 +86,17 @@ trait DPoPGrantTrait
 
         if ($this->dpopKeyThumbprint !== null) {
             $this->requireDPoPSupport($this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier));
+            $this->claimDPoPProof();
         }
+    }
+
+    /**
+     * @throws OAuthServerException If the proof has been used before
+     */
+    private function claimDPoPProof(): void
+    {
+        // The key may also come from an authorization request, where the client has not proven anything
+        ($this->claimDPoPProof ?? throw new LogicException('An access token cannot be bound to a key without a proof'))();
     }
 
     /**
@@ -101,6 +120,7 @@ trait DPoPGrantTrait
 
         if ($this->dpopKeyThumbprint !== null) {
             $this->requireDPoPSupport($accessToken)->setDPoPKeyThumbprint($this->dpopKeyThumbprint);
+            $this->claimDPoPProof();
         }
     }
 
