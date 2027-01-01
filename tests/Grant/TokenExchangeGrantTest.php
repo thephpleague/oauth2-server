@@ -23,6 +23,7 @@ use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\RequestEvent;
+use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use League\OAuth2\Server\TokenExchange\IssuedAccessTokenValidator;
 use League\OAuth2\Server\TokenExchange\TokenExchangeApproval;
@@ -41,6 +42,7 @@ use LeagueTests\TokenExchange\JwtFactory;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 
 use function array_fill;
@@ -53,6 +55,7 @@ use function http_build_query;
 use function implode;
 use function in_array;
 use function json_decode;
+use function json_encode;
 use function range;
 use function str_repeat;
 use function strtr;
@@ -840,6 +843,26 @@ class TokenExchangeGrantTest extends TestCase
     }
 
     // Integration
+
+    public function testCustomResponseCanReadTheIssuedTokenType(): void
+    {
+        $responseType = new class () extends BearerTokenResponse {
+            public function generateHttpResponse(ResponseInterface $response): ResponseInterface
+            {
+                $response->getBody()->write((string) json_encode(['issued_token_type' => $this->issuedTokenType]));
+
+                return $response;
+            }
+        };
+
+        $response = $this->createServer($this->createGrant(), $responseType)
+            ->respondToAccessTokenRequest(self::createRequest(), new Response());
+
+        self::assertSame(
+            ['issued_token_type' => TokenType::ACCESS_TOKEN],
+            json_decode((string) $response->getBody(), true)
+        );
+    }
 
     public function testResponseTypeWithoutSupport(): void
     {

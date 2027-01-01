@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Optional `DelegatedTokenInterface` and `DelegatedTokenTrait` for access token entities, which add the `act` claim to access tokens. `BearerTokenValidator` passes the claim on as the `oauth_actor` request attribute
 - Optional `ResourceRestrictedTokenInterface` and `ResourceRestrictedTokenTrait` for access token entities, which add the `resource` claim to access tokens
 - `OAuthServerException::invalidTarget()`, which responds with the `invalid_target` error
+- Optional `IssuedTokenTypeAwareInterface` for response types, which the `TokenExchangeGrant` needs for the `issued_token_type` parameter. `BearerTokenResponse` implements it
 
 ## [9.5.0] - 2026-11-20
 
