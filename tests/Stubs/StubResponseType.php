@@ -9,11 +9,33 @@ use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\RefreshTokenEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResponseTypes\AbstractResponseType;
+use League\OAuth2\Server\ResponseTypes\GrantedResourcesAwareInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
-class StubResponseType extends AbstractResponseType
+class StubResponseType extends AbstractResponseType implements GrantedResourcesAwareInterface
 {
+    /**
+     * @var list<non-empty-string>
+     */
+    private array $grantedResources = [];
+
+    /**
+     * @param list<non-empty-string> $resources
+     */
+    public function setGrantedResources(array $resources): void
+    {
+        $this->grantedResources = $resources;
+    }
+
+    /**
+     * @return list<non-empty-string>
+     */
+    public function getGrantedResources(): array
+    {
+        return $this->grantedResources;
+    }
+
     public function getAccessToken(): AccessTokenEntityInterface
     {
         return $this->accessToken;

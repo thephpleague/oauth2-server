@@ -61,8 +61,17 @@ class PasswordGrant extends AbstractGrant
             $user->getIdentifier()
         );
 
+        $resources = $this->resolveResources(
+            $request,
+            $client,
+            $user->getIdentifier(),
+            $finalizedScopes,
+            $this->getRequestedResources($request)
+        );
+        $this->setGrantedResources($responseType, $resources);
+
         // Issue and persist new access token
-        $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $user->getIdentifier(), $finalizedScopes);
+        $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $user->getIdentifier(), $finalizedScopes, $resources);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 

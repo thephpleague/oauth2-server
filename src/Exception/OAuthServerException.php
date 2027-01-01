@@ -276,7 +276,7 @@ class OAuthServerException extends Exception
     {
         return new static(
             'The requested resource is invalid, missing, unknown, or malformed.',
-            15,
+            16,
             'invalid_target',
             400,
             $hint,

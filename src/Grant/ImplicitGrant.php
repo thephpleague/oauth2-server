@@ -119,19 +119,31 @@ class ImplicitGrant extends AbstractAuthorizeGrant
 
         $stateParameter = $this->getQueryStringParameter('state', $request);
 
+        $finalRedirectUri = $this->makeRedirectUri(
+            $redirectUri ?? $this->getClientRedirectUri($client),
+            $stateParameter !== null ? ['state' => $stateParameter] : [],
+            $this->queryDelimiter
+        );
+
         $scopes = $this->validateScopes(
             $this->getQueryStringParameter('scope', $request, $this->defaultScope),
-            $this->makeRedirectUri(
-                $redirectUri ?? $this->getClientRedirectUri($client),
-                $stateParameter !== null ? ['state' => $stateParameter] : [],
-                $this->queryDelimiter
-            )
+            $finalRedirectUri
         );
 
         $authorizationRequest = $this->createAuthorizationRequest();
         $authorizationRequest->setGrantTypeId($this->getIdentifier());
         $authorizationRequest->setClient($client);
         $authorizationRequest->setRedirectUri($redirectUri);
+
+        // The access token is issued without another request, so this is the only time the event can be emitted
+        $this->applyResourcesToAuthorizationRequest(
+            $authorizationRequest,
+            $request,
+            $client,
+            $scopes,
+            RequestEvent::ACCESS_TOKEN_RESOURCES_RESOLVING,
+            $finalRedirectUri
+        );
 
         if ($stateParameter !== null) {
             $authorizationRequest->setState($stateParameter);
@@ -164,11 +176,12 @@ class ImplicitGrant extends AbstractAuthorizeGrant
                 $authorizationRequest->getUser()->getIdentifier()
             );
 
-            $accessToken = $this->issueAccessToken(
+            $accessToken = $this->issueResourceRestrictedAccessToken(
                 $this->accessTokenTTL,
                 $authorizationRequest->getClient(),
                 $authorizationRequest->getUser()->getIdentifier(),
-                $finalizedScopes
+                $finalizedScopes,
+                $this->getAuthorizedResources($authorizationRequest)
             );
 
             // TODO: next major release: this method needs `ServerRequestInterface` as an argument

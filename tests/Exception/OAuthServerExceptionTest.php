@@ -155,6 +155,7 @@ class OAuthServerExceptionTest extends TestCase
         $exception = OAuthServerException::invalidTarget('The requested resource is not allowed');
 
         self::assertSame('invalid_target', $exception->getErrorType());
+        self::assertSame(16, $exception->getCode());
         self::assertSame(400, $exception->getHttpStatusCode());
         self::assertSame('The requested resource is not allowed', $exception->getPayload()['hint']);
         self::assertNull($exception->getRedirectUri());

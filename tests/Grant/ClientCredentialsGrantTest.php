@@ -170,7 +170,7 @@ class ClientCredentialsGrantTest extends TestCase
         ]);
 
         $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(9);
+        $this->expectExceptionCode(16);
 
         $grant->respondToAccessTokenRequest($serverRequest, new StubResponseType(), new DateInterval('PT5M'));
     }

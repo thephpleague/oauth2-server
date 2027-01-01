@@ -37,9 +37,11 @@ use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
+use League\OAuth2\Server\RequestAccessTokenResourcesEvent;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\DeviceCodeResponse;
+use League\OAuth2\Server\ResponseTypes\GrantedResourcesAwareInterface;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use League\Uri\Exceptions\SyntaxError;
 use League\Uri\Uri;
@@ -47,14 +49,19 @@ use LogicException;
 use Psr\Http\Message\ServerRequestInterface;
 use TypeError;
 
+use function array_diff;
 use function array_filter;
+use function array_is_list;
 use function array_key_exists;
 use function base64_decode;
 use function bin2hex;
 use function explode;
+use function in_array;
 use function is_array;
 use function is_string;
+use function preg_match;
 use function random_bytes;
+use function str_contains;
 use function substr;
 use function trim;
 
@@ -294,28 +301,160 @@ abstract class AbstractGrant implements GrantTypeInterface
     }
 
     /**
-     * Apply RFC 8707 resource indicators as resource restrictions on an
-     * access token that has been built by {@see buildAccessToken()} but not
-     * yet persisted. Call this before {@see persistAccessToken()} so the
-     * misconfiguration branch below fails fast and never leaves an orphaned
-     * row behind in the token repository.
+     * The RFC 8707 resources requested with a token request (section 2.2).
+     *
+     * @throws OAuthServerException
+     *
+     * @return list<non-empty-string>
+     */
+    protected function getRequestedResources(ServerRequestInterface $request): array
+    {
+        return $this->parseResourceIndicators($this->getRawRequestParameter('resource', $request));
+    }
+
+    /**
+     * Narrow the resources of an existing grant (authorization code or refresh
+     * token) to the ones requested with the token request, RFC 8707 section 2.2.
+     *
+     * Omitting `resource` means the full granted set. A resource outside that
+     * set is rejected, and so is any resource when the grant has none: the
+     * resource owner never approved it. Values are compared as exact strings
+     * (RFC 3986 section 6.2.1), without any normalization.
+     *
+     * @param list<non-empty-string> $granted
+     * @param list<non-empty-string> $requested
+     *
+     * @throws OAuthServerException
+     *
+     * @return list<non-empty-string>
+     */
+    protected function narrowResources(array $granted, array $requested): array
+    {
+        if (array_diff($requested, $granted) !== []) {
+            throw OAuthServerException::invalidTarget('Requested resource exceeds the originally granted resources');
+        }
+
+        return $requested === [] ? $granted : $requested;
+    }
+
+    /**
+     * Let the application apply its policy to the resources, through
+     * {@see RequestAccessTokenResourcesEvent}.
+     *
+     * Must be called before anything is issued or revoked, so that a denied
+     * request has no side effects.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     * @param list<non-empty-string> $resources
+     *
+     * @throws OAuthServerException
+     *
+     * @return list<non-empty-string>
+     */
+    protected function resolveResources(
+        ServerRequestInterface $request,
+        ClientEntityInterface $client,
+        ?string $userIdentifier,
+        array $scopes,
+        array $resources,
+        string $eventName = RequestEvent::ACCESS_TOKEN_RESOURCES_RESOLVING,
+        ?string $redirectUri = null
+    ): array {
+        $event = new RequestAccessTokenResourcesEvent($eventName, $request, $client, $userIdentifier, $scopes, $resources);
+        $this->getEmitter()->emit($event);
+
+        if ($event->isRequestDenied()) {
+            throw OAuthServerException::invalidTarget($event->getDenyReason(), $redirectUri);
+        }
+
+        $resolved = $this->normalizeResources($event->getResources())
+            ?? throw new LogicException('The resources set by an event listener must be non-empty strings');
+
+        // An empty list means "unrestricted". A listener that filtered out every resource did not mean that.
+        if ($resolved === [] && $resources !== [] && !$event->isRestrictionRemoved()) {
+            throw OAuthServerException::invalidTarget('None of the requested resources is allowed', $redirectUri);
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * Check a list of resources that did not come straight from the request,
+     * e.g. from the payload of an authorization code or refresh token.
+     *
+     * @return list<non-empty-string>|null Null if malformed. Callers must fail then: dropping the
+     *                                     malformed entries would widen the grant.
+     */
+    protected function normalizeResources(mixed $resources): ?array
+    {
+        if (!is_array($resources) || !array_is_list($resources)) {
+            return null;
+        }
+
+        $normalized = [];
+
+        foreach ($resources as $resource) {
+            if (!is_string($resource) || $resource === '') {
+                return null;
+            }
+
+            $normalized[] = $resource;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Hand the full set of granted resources to the response type, which
+     * stores it in the refresh token. This is not the set of the access token:
+     * narrowing that one leaves the underlying grant as it was.
      *
      * @param list<non-empty-string> $resources
      *
-     * @throws LogicException When resources are supplied but the entity does
-     *                        not implement {@see ResourceRestrictedTokenInterface}.
-     *                        This is a library-level misconfiguration, not a
-     *                        protocol error, hence a programmer exception.
+     * @throws LogicException When the response type cannot store the resources, because the refresh
+     *                        token would then silently lose the restriction.
      */
-    protected function applyResourceIndicators(AccessTokenEntityInterface $accessToken, array $resources): void
+    protected function setGrantedResources(ResponseTypeInterface $responseType, array $resources): void
     {
-        if ($resources === []) {
-            // Intentional no-op: grants that do not process resource
-            // indicators, or whose client omitted the `resource` parameter,
-            // still call this method unconditionally. Short-circuiting here
-            // lets them remain oblivious to the feature.
+        if ($responseType instanceof GrantedResourcesAwareInterface) {
+            $responseType->setGrantedResources($resources);
+
             return;
         }
+
+        if ($resources !== []) {
+            throw new LogicException(
+                'The response type must implement '
+                . GrantedResourcesAwareInterface::class
+                . ' to support RFC 8707 resource indicators.'
+            );
+        }
+    }
+
+    /**
+     * Issue an access token that is bound to the given RFC 8707 resources.
+     * Without resources this is {@see issueAccessToken()}.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     * @param list<non-empty-string> $resources
+     *
+     * @throws OAuthServerException
+     * @throws UniqueTokenIdentifierConstraintViolationException
+     * @throws LogicException When the access token entity cannot carry the resources. This is checked
+     *                        before the token is persisted.
+     */
+    protected function issueResourceRestrictedAccessToken(
+        DateInterval $accessTokenTTL,
+        ClientEntityInterface $client,
+        string|null $userIdentifier,
+        array $scopes,
+        array $resources
+    ): AccessTokenEntityInterface {
+        if ($resources === []) {
+            return $this->issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+        }
+
+        $accessToken = $this->buildAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
 
         if (!$accessToken instanceof ResourceRestrictedTokenInterface) {
             throw new LogicException(
@@ -326,48 +465,44 @@ abstract class AbstractGrant implements GrantTypeInterface
         }
 
         $accessToken->setResources($resources);
+
+        return $this->persistAccessToken($accessToken);
     }
 
     /**
-     * Parse and validate repeatable `resource` parameters per RFC 8707.
+     * Parse and validate the values of the repeatable RFC 8707 `resource`
+     * parameter.
      *
-     * Accepts either a single string or an array (PSR-7 normalizes repeated
-     * query/body params to arrays). Each entry must be an absolute URI without
-     * a fragment component.
+     * @param string|array<array-key, mixed>|null $raw Value as returned by {@see getRawRequestParameter()}
+     *                                                 or {@see getRawQueryStringParameter()}.
      *
-     * @param string|array<array-key, mixed>|null $raw Value as returned by
-     *                                                 {@see getRawRequestParameter()} / {@see getRawQueryStringParameter()}.
+     * @throws OAuthServerException When any entry is not a valid resource indicator.
      *
-     * @throws OAuthServerException When any entry is not a valid absolute URI.
-     *
-     * @return list<non-empty-string> The normalized list of resource indicators (empty if none provided).
+     * @return list<non-empty-string> The unique resource indicators (empty if none provided).
      */
     protected function parseResourceIndicators(string|array|null $raw, ?string $redirectUri = null): array
     {
-        if ($raw === null || $raw === '' || $raw === []) {
+        if ($raw === null || $raw === '') {
             return [];
         }
 
-        $values = is_string($raw) ? [$raw] : $raw;
         $resources = [];
 
-        foreach ($values as $value) {
-            $resources[] = $this->validateResourceIndicator($value, $redirectUri);
+        foreach ((array) $raw as $value) {
+            $resource = $this->validateResourceIndicator($value, $redirectUri);
+
+            if (!in_array($resource, $resources, true)) {
+                $resources[] = $resource;
+            }
         }
 
         return $resources;
     }
 
     /**
-     * Validate a single RFC 8707 `resource` entry as an absolute URI without
-     * a fragment component.
-     *
-     * No trimming is performed: leading or trailing whitespace is treated as
-     * an invalid indicator rather than silently normalized. This keeps the
-     * exact-string comparison in
-     * {@see AuthCodeGrant::resolveTokenEndpointResources()} symmetric — the
-     * value stored in the auth code payload and the value presented at the
-     * token endpoint must both survive this method unchanged.
+     * Validate a single `resource` value: an absolute URI without a fragment
+     * component (RFC 8707 section 2). The value is never normalized, because
+     * resources are compared as exact strings later on.
      *
      * @throws OAuthServerException
      *
@@ -376,67 +511,43 @@ abstract class AbstractGrant implements GrantTypeInterface
     private function validateResourceIndicator(mixed $value, ?string $redirectUri): string
     {
         if (!is_string($value)) {
-            throw OAuthServerException::invalidTarget(
-                'Resource indicator must be a string',
-                $redirectUri
-            );
+            throw OAuthServerException::invalidTarget('Resource indicator must be a string', $redirectUri);
         }
 
         if ($value === '') {
-            throw OAuthServerException::invalidTarget(
-                'Resource indicator must not be empty',
-                $redirectUri
-            );
+            throw OAuthServerException::invalidTarget('Resource indicator must not be empty', $redirectUri);
         }
 
-        if ($value !== trim($value)) {
-            throw OAuthServerException::invalidTarget(
-                'Resource indicator must not contain leading or trailing whitespace',
-                $redirectUri
-            );
-        }
-
-        try {
-            $uri = Uri::new($value);
-        } catch (SyntaxError) {
-            throw OAuthServerException::invalidTarget(
-                'Resource indicator must be a valid URI',
-                $redirectUri
-            );
-        }
-
-        $scheme = $uri->getScheme();
-        if ($scheme === null || $scheme === '') {
-            throw OAuthServerException::invalidTarget(
-                'Resource indicator must be an absolute URI',
-                $redirectUri
-            );
-        }
-
-        $fragment = $uri->getFragment();
-        if ($fragment !== null && $fragment !== '') {
+        // "https://example.com/#" has a fragment component too, an empty one (RFC 3986 section 3.5)
+        if (str_contains($value, '#')) {
             throw OAuthServerException::invalidTarget(
                 'Resource indicator must not contain a fragment component',
                 $redirectUri
             );
         }
 
-        // RFC 8707 §2: the resource URI must not contain credentials; a
-        // `userinfo` component (e.g. `https://user:pass@api.example.com/`)
-        // would leak through the token response into logs and audit trails.
-        $userInfo = $uri->getUserInfo();
-        if ($userInfo !== null && $userInfo !== '') {
+        if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $value) !== 1) {
+            throw OAuthServerException::invalidTarget('Resource indicator must be an absolute URI', $redirectUri);
+        }
+
+        // League\Uri percent-encodes characters that are not allowed in a URI instead of rejecting them
+        if (preg_match('/^(?:[a-z0-9\-._~:\/?\[\]@!$&\'()*+,;=]|%[0-9a-f]{2})+$/iD', $value) !== 1) {
+            throw OAuthServerException::invalidTarget('Resource indicator must be a valid URI', $redirectUri);
+        }
+
+        try {
+            $uri = Uri::new($value);
+        } catch (SyntaxError) {
+            throw OAuthServerException::invalidTarget('Resource indicator must be a valid URI', $redirectUri);
+        }
+
+        // Not an RFC 8707 rule: credentials in the URI would end up in tokens and logs
+        if ($uri->getUserInfo() !== null) {
             throw OAuthServerException::invalidTarget(
                 'Resource indicator must not contain a userinfo component',
                 $redirectUri
             );
         }
-
-        // RFC 8707 §2 says the URI "SHOULD NOT" include a query component.
-        // We deliberately allow it: some APIs version themselves through
-        // query strings (`https://api.example.com/?version=2`), and the
-        // "SHOULD NOT" strength leaves the decision to the authorization
-        // server. A future release may gate this behind a flag.
 
         return $value;
     }
@@ -484,9 +595,8 @@ abstract class AbstractGrant implements GrantTypeInterface
     }
 
     /**
-     * Retrieve a raw request parameter without coercion. Used for parameters
-     * that may legitimately be repeated (and thus arrive as arrays), such as
-     * the RFC 8707 `resource` parameter.
+     * Retrieve a request parameter that may be repeated, such as the RFC 8707
+     * `resource` parameter, without coercing it to a string.
      *
      * @throws OAuthServerException When the value is neither null, string, nor array.
      *
@@ -498,7 +608,8 @@ abstract class AbstractGrant implements GrantTypeInterface
     }
 
     /**
-     * Retrieve a raw query string parameter without coercion.
+     * Retrieve a query string parameter that may be repeated. See
+     * {@see getRawRequestParameter()}.
      *
      * @throws OAuthServerException When the value is neither null, string, nor array.
      *
@@ -622,14 +733,11 @@ abstract class AbstractGrant implements GrantTypeInterface
     }
 
     /**
-     * Build and configure an access token entity without persisting it. Grants
-     * that need to apply additional configuration (e.g. RFC 8707 resource
-     * indicators) before the token hits storage can call this method, mutate
-     * the returned entity, and then hand it to {@see persistAccessToken()}.
+     * Build an access token entity without persisting it.
      *
      * @param ScopeEntityInterface[] $scopes
      */
-    protected function buildAccessToken(
+    private function buildAccessToken(
         DateInterval $accessTokenTTL,
         ClientEntityInterface $client,
         string|null $userIdentifier,
@@ -649,7 +757,7 @@ abstract class AbstractGrant implements GrantTypeInterface
      * @throws OAuthServerException
      * @throws UniqueTokenIdentifierConstraintViolationException
      */
-    protected function persistAccessToken(AccessTokenEntityInterface $accessToken): AccessTokenEntityInterface
+    private function persistAccessToken(AccessTokenEntityInterface $accessToken): AccessTokenEntityInterface
     {
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 

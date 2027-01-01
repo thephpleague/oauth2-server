@@ -15,6 +15,10 @@ namespace League\OAuth2\Server\RequestTypes;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Entities\UserEntityInterface;
+use League\OAuth2\Server\Exception\OAuthServerException;
+use LogicException;
+
+use function array_values;
 
 class AuthorizationRequest implements AuthorizationRequestInterface, ResourceIndicatorAwareInterface
 {
@@ -177,10 +181,18 @@ class AuthorizationRequest implements AuthorizationRequestInterface, ResourceInd
     }
 
     /**
-     * @param list<non-empty-string> $resources
+     * @param array<array-key, non-empty-string> $resources
+     *
+     * @throws LogicException When all requested resources are removed, because the grant would then
+     *                        become unrestricted. Refuse the request with
+     *                        {@see OAuthServerException::invalidTarget()} instead.
      */
     public function setResources(array $resources): void
     {
-        $this->resources = $resources;
+        if ($resources === [] && $this->resources !== []) {
+            throw new LogicException('Removing all resources would lift the restriction of the authorization request');
+        }
+
+        $this->resources = array_values($resources);
     }
 }

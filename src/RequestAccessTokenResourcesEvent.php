@@ -12,39 +12,70 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server;
 
-use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use SensitiveParameter;
 
+use function array_values;
+
+/**
+ * The application's policy hook for RFC 8707 resources. Emitted before
+ * anything is issued, as
+ *
+ * - {@see RequestEvent::ACCESS_TOKEN_RESOURCES_RESOLVING} for every access
+ *   token: with each token request, refresh included, and with the
+ *   authorization request of the implicit grant.
+ * - {@see RequestEvent::AUTHORIZATION_RESOURCES_RESOLVING} with the
+ *   authorization request of the authorization code grant. This allows to
+ *   refuse early or to set a default, but does not replace the check above.
+ *
+ * If no resources are requested the list is empty, and the token will be
+ * unrestricted unless a listener sets a default or denies the request.
+ */
 class RequestAccessTokenResourcesEvent extends RequestEvent
 {
     private bool $requestDenied = false;
 
     private ?string $denyReason = null;
 
+    private bool $restrictionRemoved = false;
+
     /**
-     * @param list<non-empty-string> $resources
+     * @param string|null            $userIdentifier Null if there is no user, or not yet (authorization requests)
+     * @param ScopeEntityInterface[] $scopes
+     * @param list<string>           $resources
      */
     public function __construct(
         string $name,
         ServerRequestInterface $request,
-        #[SensitiveParameter]
-        private AccessTokenEntityInterface $accessToken,
+        private ClientEntityInterface $client,
+        private ?string $userIdentifier,
+        private array $scopes,
         private array $resources
     ) {
         parent::__construct($name, $request);
     }
 
-    /**
-     * @codeCoverageIgnore
-     */
-    public function getAccessToken(): AccessTokenEntityInterface
+    public function getClient(): ClientEntityInterface
     {
-        return $this->accessToken;
+        return $this->client;
+    }
+
+    public function getUserIdentifier(): ?string
+    {
+        return $this->userIdentifier;
     }
 
     /**
-     * @return list<non-empty-string>
+     * @return ScopeEntityInterface[]
+     */
+    public function getScopes(): array
+    {
+        return $this->scopes;
+    }
+
+    /**
+     * @return list<string>
      */
     public function getResources(): array
     {
@@ -52,13 +83,38 @@ class RequestAccessTokenResourcesEvent extends RequestEvent
     }
 
     /**
-     * @param list<non-empty-string> $resources
+     * Replace the resources. Leaving none of the requested resources denies
+     * the request, see {@see removeRestriction()} for an unrestricted token.
+     *
+     * @param string[] $resources
      */
     public function setResources(array $resources): void
     {
-        $this->resources = $resources;
+        $this->resources = array_values($resources);
+        $this->restrictionRemoved = false;
     }
 
+    /**
+     * Issue an unrestricted token, although the client asked for specific
+     * resources or the grant is bound to some.
+     */
+    public function removeRestriction(): void
+    {
+        $this->resources = [];
+        $this->restrictionRemoved = true;
+    }
+
+    public function isRestrictionRemoved(): bool
+    {
+        return $this->restrictionRemoved;
+    }
+
+    /**
+     * Refuse the request with an `invalid_target` error (RFC 8707 section 2).
+     * Other listeners cannot undo this.
+     *
+     * @param string|null $reason Sent to the client as hint
+     */
     public function denyRequest(?string $reason = null): void
     {
         $this->requestDenied = true;

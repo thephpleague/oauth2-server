@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\ResponseTypes;
 
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use SensitiveParameter;
@@ -23,8 +24,21 @@ use function array_merge;
 use function json_encode;
 use function time;
 
-class BearerTokenResponse extends AbstractResponseType
+class BearerTokenResponse extends AbstractResponseType implements GrantedResourcesAwareInterface
 {
+    /**
+     * @var list<non-empty-string>|null
+     */
+    private ?array $grantedResources = null;
+
+    /**
+     * {@inheritdoc}
+     */
+    public function setGrantedResources(array $resources): void
+    {
+        $this->grantedResources = $resources;
+    }
+
     public function generateHttpResponse(ResponseInterface $response): ResponseInterface
     {
         $expireDateTime = $this->accessToken->getExpiryDateTime()->getTimestamp();
@@ -36,14 +50,22 @@ class BearerTokenResponse extends AbstractResponseType
         ];
 
         if (isset($this->refreshToken)) {
-            $refreshTokenPayload = json_encode([
+            $refreshTokenPayload = [
                     'client_id'        => $this->accessToken->getClient()->getIdentifier(),
                     'refresh_token_id' => $this->refreshToken->getIdentifier(),
                     'access_token_id'  => $this->accessToken->getIdentifier(),
                     'scopes'           => $this->accessToken->getScopes(),
                     'user_id'          => $this->accessToken->getUserIdentifier(),
                     'expire_time'      => $this->refreshToken->getExpiryDateTime()->getTimestamp(),
-            ]);
+            ];
+
+            $resources = $this->getRefreshTokenResources();
+
+            if ($resources !== []) {
+                $refreshTokenPayload['resources'] = $resources;
+            }
+
+            $refreshTokenPayload = json_encode($refreshTokenPayload);
 
             if ($refreshTokenPayload === false) {
                 throw new LogicException('Error encountered JSON encoding the refresh token payload');
@@ -67,6 +89,21 @@ class BearerTokenResponse extends AbstractResponseType
         $response->getBody()->write($responseParams);
 
         return $response;
+    }
+
+    /**
+     * A custom grant may restrict the access token without handing over the
+     * granted resources. The refresh token must not be wider then.
+     *
+     * @return list<non-empty-string>
+     */
+    private function getRefreshTokenResources(): array
+    {
+        if ($this->grantedResources !== null) {
+            return $this->grantedResources;
+        }
+
+        return $this->accessToken instanceof ResourceRestrictedTokenInterface ? $this->accessToken->getResources() : [];
     }
 
     /**

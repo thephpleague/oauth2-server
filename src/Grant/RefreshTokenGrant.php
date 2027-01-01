@@ -23,7 +23,9 @@ use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestRefreshTokenEvent;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use SensitiveParameter;
 
+use function array_key_exists;
 use function implode;
 use function in_array;
 use function json_decode;
@@ -76,6 +78,18 @@ class RefreshTokenGrant extends AbstractGrant
 
         $scopes = $this->scopeRepository->finalizeScopes($scopes, $this->getIdentifier(), $client, $userId);
 
+        // RFC 8707 section 2.2: the request may narrow the resources for this access token, the new refresh token
+        // stays bound to the full original grant
+        $grantedResources = $this->extractRefreshTokenResources($oldRefreshToken);
+        $resources = $this->resolveResources(
+            $request,
+            $client,
+            $userId,
+            $scopes,
+            $this->narrowResources($grantedResources, $this->getRequestedResources($request))
+        );
+        $this->setGrantedResources($responseType, $grantedResources === [] ? $resources : $grantedResources);
+
         // Expire old tokens
         $this->accessTokenRepository->revokeAccessToken($oldRefreshToken['access_token_id']);
         if ($this->revokeRefreshTokens) {
@@ -83,7 +97,7 @@ class RefreshTokenGrant extends AbstractGrant
         }
 
         // Issue and persist new access token
-        $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $userId, $scopes);
+        $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $userId, $scopes, $resources);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 
@@ -96,6 +110,29 @@ class RefreshTokenGrant extends AbstractGrant
         }
 
         return $responseType;
+    }
+
+    /**
+     * The RFC 8707 resources of the original grant. Unrestricted refresh
+     * tokens, and those issued before resource indicators were supported, do
+     * not have the field.
+     *
+     * @param array<string, mixed> $refreshTokenData
+     *
+     * @throws OAuthServerException
+     *
+     * @return list<non-empty-string>
+     */
+    private function extractRefreshTokenResources(
+        #[SensitiveParameter]
+        array $refreshTokenData
+    ): array {
+        if (!array_key_exists('resources', $refreshTokenData)) {
+            return [];
+        }
+
+        return $this->normalizeResources($refreshTokenData['resources'])
+            ?? throw OAuthServerException::invalidRefreshToken('Refresh token malformed');
     }
 
     /**

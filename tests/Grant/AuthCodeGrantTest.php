@@ -37,6 +37,7 @@ use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\StubResponseType;
 use LeagueTests\Stubs\UserEntity;
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use function json_decode;
@@ -2627,50 +2628,30 @@ class AuthCodeGrantTest extends TestCase
         );
     }
 
-    public function testValidateAuthorizationRequestRejectsRelativeResource(): void
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function provideInvalidResources(): iterable
     {
-        $client = new ClientEntity();
-        $client->setRedirectUri(self::REDIRECT_URI);
-        $client->setConfidential();
-
-        $clientRepositoryMock = $this->getMockBuilder(ClientRepositoryInterface::class)->getMock();
-        $clientRepositoryMock->method('getClientEntity')->willReturn($client);
-
-        $scopeRepositoryMock = $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock();
-        $scopeRepositoryMock->method('getScopeEntityByIdentifier')->willReturn(new ScopeEntity());
-
-        $grant = new AuthCodeGrant(
-            $this->getMockBuilder(AuthCodeRepositoryInterface::class)->getMock(),
-            $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock(),
-            new DateInterval('PT10M')
-        );
-        $grant->setClientRepository($clientRepositoryMock);
-        $grant->setScopeRepository($scopeRepositoryMock);
-        $grant->setDefaultScope(self::DEFAULT_SCOPE);
-
-        $request = new ServerRequest(
-            [],
-            [],
-            null,
-            null,
-            'php://input',
-            [],
-            [],
-            [
-                'response_type' => 'code',
-                'client_id'     => 'foo',
-                'redirect_uri'  => self::REDIRECT_URI,
-                'resource'      => '/relative/path',
-            ]
-        );
-
-        $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(15);
-
-        $grant->validateAuthorizationRequest($request);
+        yield 'relative' => ['/relative/path'];
+        yield 'without scheme' => ['//api.example.com/'];
+        yield 'nested array' => [[['https://api.example.com/']]];
+        yield 'one invalid of two' => [['https://api.example.com/', 'api']];
+        yield 'empty entry' => [['https://api.example.com/', '']];
+        yield 'fragment' => ['https://api.example.com/#section'];
+        yield 'empty fragment' => ['https://api.example.com/#'];
+        yield 'userinfo' => ['https://user:secret@api.example.com/'];
+        yield 'surrounding whitespace' => [' https://api.example.com/ '];
+        yield 'space' => ['https://api.example.com/a b'];
+        yield 'line break' => ["https://api.example.com/\r\nX: y"];
+        yield 'trailing line break' => ["https://api.example.com/\n"];
+        yield 'non-ASCII' => ['https://api.example.com/é'];
+        yield 'broken percent-encoding' => ['https://api.example.com/%zz'];
+        yield 'missing host' => ['https://'];
     }
 
-    public function testValidateAuthorizationRequestRejectsNonScalarResourceValue(): void
+    #[DataProvider('provideInvalidResources')]
+    public function testValidateAuthorizationRequestRejectsInvalidResource(mixed $resource): void
     {
         $client = new ClientEntity();
         $client->setRedirectUri(self::REDIRECT_URI);
@@ -2691,10 +2672,6 @@ class AuthCodeGrantTest extends TestCase
         $grant->setScopeRepository($scopeRepositoryMock);
         $grant->setDefaultScope(self::DEFAULT_SCOPE);
 
-        // A raw integer (or any non-string/non-array/non-null value) reaches
-        // getRawQueryStringParameter → extractRawParameterValue, which rejects
-        // it as an invalid_request rather than propagating as `mixed` through
-        // parseResourceIndicators.
         $request = new ServerRequest(
             [],
             [],
@@ -2707,14 +2684,18 @@ class AuthCodeGrantTest extends TestCase
                 'response_type' => 'code',
                 'client_id'     => 'foo',
                 'redirect_uri'  => self::REDIRECT_URI,
-                'resource'      => 42,
+                'resource'      => $resource,
             ]
         );
 
-        $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(3);
-
-        $grant->validateAuthorizationRequest($request);
+        try {
+            $grant->validateAuthorizationRequest($request);
+            self::fail('The resource was accepted');
+        } catch (OAuthServerException $e) {
+            self::assertSame(16, $e->getCode());
+            self::assertSame('invalid_target', $e->getErrorType());
+            self::assertStringStartsWith(self::REDIRECT_URI, (string) $e->getRedirectUri());
+        }
     }
 
     public function testValidateAuthorizationRequestRejectsResourceWhenAuthRequestIsNotResourceAware(): void
@@ -2777,92 +2758,6 @@ class AuthCodeGrantTest extends TestCase
         );
 
         $this->expectException(LogicException::class);
-
-        $grant->validateAuthorizationRequest($request);
-    }
-
-    public function testValidateAuthorizationRequestRejectsResourceWithUserInfo(): void
-    {
-        $client = new ClientEntity();
-        $client->setRedirectUri(self::REDIRECT_URI);
-        $client->setConfidential();
-
-        $clientRepositoryMock = $this->getMockBuilder(ClientRepositoryInterface::class)->getMock();
-        $clientRepositoryMock->method('getClientEntity')->willReturn($client);
-
-        $scopeRepositoryMock = $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock();
-        $scopeRepositoryMock->method('getScopeEntityByIdentifier')->willReturn(new ScopeEntity());
-
-        $grant = new AuthCodeGrant(
-            $this->getMockBuilder(AuthCodeRepositoryInterface::class)->getMock(),
-            $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock(),
-            new DateInterval('PT10M')
-        );
-        $grant->setClientRepository($clientRepositoryMock);
-        $grant->setScopeRepository($scopeRepositoryMock);
-        $grant->setDefaultScope(self::DEFAULT_SCOPE);
-
-        $request = new ServerRequest(
-            [],
-            [],
-            null,
-            null,
-            'php://input',
-            [],
-            [],
-            [
-                'response_type' => 'code',
-                'client_id'     => 'foo',
-                'redirect_uri'  => self::REDIRECT_URI,
-                'resource'      => 'https://user:pass@api.example.com/',
-            ]
-        );
-
-        $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(15);
-
-        $grant->validateAuthorizationRequest($request);
-    }
-
-    public function testValidateAuthorizationRequestRejectsResourceWithFragment(): void
-    {
-        $client = new ClientEntity();
-        $client->setRedirectUri(self::REDIRECT_URI);
-        $client->setConfidential();
-
-        $clientRepositoryMock = $this->getMockBuilder(ClientRepositoryInterface::class)->getMock();
-        $clientRepositoryMock->method('getClientEntity')->willReturn($client);
-
-        $scopeRepositoryMock = $this->getMockBuilder(ScopeRepositoryInterface::class)->getMock();
-        $scopeRepositoryMock->method('getScopeEntityByIdentifier')->willReturn(new ScopeEntity());
-
-        $grant = new AuthCodeGrant(
-            $this->getMockBuilder(AuthCodeRepositoryInterface::class)->getMock(),
-            $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock(),
-            new DateInterval('PT10M')
-        );
-        $grant->setClientRepository($clientRepositoryMock);
-        $grant->setScopeRepository($scopeRepositoryMock);
-        $grant->setDefaultScope(self::DEFAULT_SCOPE);
-
-        $request = new ServerRequest(
-            [],
-            [],
-            null,
-            null,
-            'php://input',
-            [],
-            [],
-            [
-                'response_type' => 'code',
-                'client_id'     => 'foo',
-                'redirect_uri'  => self::REDIRECT_URI,
-                'resource'      => 'https://api.example.com/#frag',
-            ]
-        );
-
-        $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(15);
 
         $grant->validateAuthorizationRequest($request);
     }
@@ -3006,7 +2901,7 @@ class AuthCodeGrantTest extends TestCase
         );
 
         $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(15);
+        $this->expectExceptionCode(16);
 
         $grant->respondToAccessTokenRequest($request, new StubResponseType(), new DateInterval('PT10M'));
     }
@@ -3076,7 +2971,7 @@ class AuthCodeGrantTest extends TestCase
         );
 
         $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(15);
+        $this->expectExceptionCode(16);
 
         $grant->respondToAccessTokenRequest($request, new StubResponseType(), new DateInterval('PT10M'));
     }
@@ -3194,7 +3089,7 @@ class AuthCodeGrantTest extends TestCase
         $token = (new Parser(new JoseEncoder()))->parse($jwt);
         self::assertInstanceOf(UnencryptedToken::class, $token);
 
-        // RFC 7519 §10.1: `aud` contains the intended recipient (client)
+        // `aud` stays the client ID
         self::assertSame(['foo'], $token->claims()->get('aud'));
 
         // RFC 8707: `resource` contains the resource indicators
@@ -3410,7 +3305,7 @@ class AuthCodeGrantTest extends TestCase
 
         $token = (new Parser(new JoseEncoder()))->parse($jwt);
         self::assertInstanceOf(UnencryptedToken::class, $token);
-        // RFC 7519 §10.1: `aud` contains the intended recipient (client).
+        // `aud` stays the client ID.
         // When no resources are specified, there should be no separate `resource` claim.
         self::assertSame(['foo'], $token->claims()->get('aud'));
         self::assertFalse($token->claims()->has('resource'));
@@ -3495,7 +3390,7 @@ class AuthCodeGrantTest extends TestCase
         self::assertNotSame('', $jwt);
         $token = (new Parser(new JoseEncoder()))->parse($jwt);
         self::assertInstanceOf(UnencryptedToken::class, $token);
-        // RFC 7519 §10.1: `aud` is the intended recipient (client)
+        // `aud` stays the client ID
         self::assertSame(['foo'], $token->claims()->get('aud'));
         // RFC 8707: `resource` contains the modified resource indicators from the event listener
         self::assertSame(['https://events.example.com/'], $token->claims()->get('resource'));
@@ -3574,7 +3469,7 @@ class AuthCodeGrantTest extends TestCase
         );
 
         $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(9);
+        $this->expectExceptionCode(16);
 
         $grant->respondToAccessTokenRequest($request, new StubResponseType(), new DateInterval('PT10M'));
     }

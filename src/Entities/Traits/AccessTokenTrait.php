@@ -80,10 +80,8 @@ trait AccessTokenTrait
             ->relatedTo($this->getSubjectIdentifier())
             ->withClaim('scopes', $this->getScopes());
 
-        // RFC 8707: Add resource indicators as a separate custom claim.
-        // The `aud` claim strictly represents the JWT's intended recipient
-        // (RFC 7519 §10.1), which is the client. Resources are stored
-        // separately in the `resource` custom claim.
+        // RFC 8707 suggests `aud` for the resources, but this library has always put the client ID there and
+        // resource servers read it from there. So the resources go into a custom claim.
         $resources = $this->resolveResourceIndicators();
         if ($resources !== []) {
             $builder = $builder->withClaim('resource', $resources);
