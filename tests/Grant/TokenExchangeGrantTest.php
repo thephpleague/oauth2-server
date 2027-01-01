@@ -16,6 +16,7 @@ use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\TokenExchangeGrant;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
@@ -834,5 +835,40 @@ class TokenExchangeGrantTest extends TestCase
         self::assertTrue($this->createGrant()->canRespondToAccessTokenRequest(self::createRequest()));
         self::assertFalse($this->createGrant()->canRespondToAccessTokenRequest(self::createRequest(['grant_type' => 'password'])));
         self::assertFalse($this->createGrant()->canRespondToAccessTokenRequest(self::createRequest(['grant_type' => [self::GRANT_TYPE]])));
+    }
+
+    public function testOverrideThatSkipsTheRestrictions(): void
+    {
+        $repository = $this->createAccessTokenRepository();
+        $grant = new class (new TokenExchangePolicy(static fn () => TokenExchangeApproval::delegation()), $repository) extends TokenExchangeGrant {
+            public function __construct(TokenExchangePolicy $policy, private AccessTokenRepositoryInterface $tokens)
+            {
+                parent::__construct($policy);
+            }
+
+            /**
+             * @param ScopeEntityInterface[] $scopes
+             */
+            protected function issueAccessToken(
+                DateInterval $accessTokenTTL,
+                ClientEntityInterface $client,
+                ?string $userIdentifier,
+                array $scopes = []
+            ): AccessTokenEntityInterface {
+                $accessToken = $this->tokens->getNewToken($client, $scopes, $userIdentifier);
+                $accessToken->setIdentifier('custom');
+                $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
+
+                return $accessToken;
+            }
+        };
+        $grant->enableSubjectTokenType(
+            TokenType::ACCESS_TOKEN,
+            new IssuedAccessTokenValidator($repository, 'file://' . __DIR__ . '/../Stubs/public.key')
+        );
+
+        $exception = $this->assertRefused('server_error', $grant);
+
+        self::assertInstanceOf(LogicException::class, $exception->getPrevious());
     }
 }

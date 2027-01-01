@@ -71,7 +71,7 @@ class TokenExchangeGrant extends AbstractGrant
     private int $maxActorChainLength = 5;
 
     /**
-     * What to apply to the access token that is being issued
+     * What to apply to the access token that is being issued. Null again once that is done
      *
      * @var array{expiry: DateTimeImmutable|null, actor: Actor|null, resources: list<non-empty-string>}|null
      */
@@ -186,6 +186,7 @@ class TokenExchangeGrant extends AbstractGrant
 
         try {
             $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+            $this->assertRestrictionsApplied();
         } finally {
             $this->restrictions = null;
         }
@@ -522,6 +523,20 @@ class TokenExchangeGrant extends AbstractGrant
             }
 
             $accessToken->setResources($resources);
+        }
+
+        $this->restrictions = null;
+    }
+
+    /**
+     * Otherwise the token would outlive the subject token, hide the actor or be valid for every resource.
+     *
+     * @throws OAuthServerException
+     */
+    private function assertRestrictionsApplied(): void
+    {
+        if ($this->restrictions !== null) {
+            throw $this->misconfigured('An override of issueAccessToken() must call prepareAccessToken()');
         }
     }
 
