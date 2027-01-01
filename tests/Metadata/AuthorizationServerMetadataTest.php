@@ -580,12 +580,15 @@ class AuthorizationServerMetadataTest extends TestCase
         $set($metadata);
     }
 
+    /**
+     * @param Closure(AuthorizationServerMetadata, mixed[]): mixed $set
+     */
     #[DataProvider('listSetters')]
-    public function testListsMustContainStrings(string $setter): void
+    public function testListsMustContainStrings(Closure $set): void
     {
         foreach ([1, null, [], "\xff", ''] as $value) {
             try {
-                self::createMetadata()->{$setter}([$value]);
+                $set(self::createMetadata(), [$value]);
                 self::fail('An InvalidArgumentException should be thrown');
             } catch (InvalidArgumentException $e) {
                 self::assertStringContainsString('must only contain non-empty UTF-8 strings', $e->getMessage());
@@ -594,16 +597,16 @@ class AuthorizationServerMetadataTest extends TestCase
     }
 
     /**
-     * @return iterable<array{string}>
+     * @return iterable<string, array{Closure(AuthorizationServerMetadata, string[]): mixed}>
      */
     public static function listSetters(): iterable
     {
-        yield ['setScopesSupported'];
-        yield ['setResponseTypesSupported'];
-        yield ['setGrantTypesSupported'];
-        yield ['setTokenEndpointAuthSigningAlgValuesSupported'];
-        yield ['setUiLocalesSupported'];
-        yield ['setProtectedResources'];
+        yield 'scopes supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setScopesSupported($v)];
+        yield 'response types supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setResponseTypesSupported($v)];
+        yield 'grant types supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setGrantTypesSupported($v)];
+        yield 'token endpoint auth signing alg values supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setTokenEndpointAuthSigningAlgValuesSupported($v)];
+        yield 'ui locales supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setUiLocalesSupported($v)];
+        yield 'protected resources' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setProtectedResources($v)];
     }
 
     /**
