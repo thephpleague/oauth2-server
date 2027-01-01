@@ -25,6 +25,7 @@ use function is_array;
 use function is_string;
 use function preg_match;
 use function stripos;
+use function strlen;
 use function urldecode;
 
 /**
@@ -42,6 +43,11 @@ final class TargetParameters
      * The values come from the raw body, where the max_input_vars setting of PHP does not apply
      */
     private const MAX_VALUES = 50;
+
+    /**
+     * Splitting a body needs many times its size in memory. This leaves enough room for a subject and an actor token
+     */
+    private const MAX_BODY_BYTES = 262144;
 
     /**
      * @throws OAuthServerException
@@ -116,6 +122,8 @@ final class TargetParameters
      * The raw body is only trusted if its last value is the parsed one. Otherwise the parsed parameters were replaced,
      * for example by a middleware, and take precedence.
      *
+     * @throws OAuthServerException
+     *
      * @return list<string>
      */
     private static function restoreRepeatedValues(
@@ -136,6 +144,11 @@ final class TargetParameters
         return $values !== [] && $values[count($values) - 1] === $parsedValue ? $values : [$parsedValue];
     }
 
+    /**
+     * Empty if the body is not available.
+     *
+     * @throws OAuthServerException If it is too large. The client would not get what it asked for without the body
+     */
     private static function getUrlEncodedBody(ServerRequestInterface $request): string
     {
         $body = $request->getBody();
@@ -150,10 +163,20 @@ final class TargetParameters
 
         try {
             $position = $body->tell();
-            $contents = (string) $body;
+            $body->rewind();
+            $contents = '';
+
+            while (strlen($contents) <= self::MAX_BODY_BYTES && ($chunk = $body->read(8192)) !== '') {
+                $contents .= $chunk;
+            }
+
             $body->seek($position);
         } catch (RuntimeException) {
             return '';
+        }
+
+        if (strlen($contents) > self::MAX_BODY_BYTES) {
+            throw new OAuthServerException('The token request is too large.', 3, 'invalid_request', 413);
         }
 
         return $contents;

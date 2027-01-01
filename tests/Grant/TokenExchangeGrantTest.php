@@ -54,6 +54,7 @@ use function implode;
 use function in_array;
 use function json_decode;
 use function range;
+use function str_repeat;
 use function strtr;
 use function time;
 
@@ -797,6 +798,45 @@ class TokenExchangeGrantTest extends TestCase
         $this->expectExceptionCode(16);
 
         $this->createServer($this->createGrant())->respondToAccessTokenRequest($request, new Response());
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     */
+    private static function createFormRequest(array $parsed, string $body): ServerRequest
+    {
+        return self::createRequest($parsed)
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody((new StreamFactory())->createStream($body));
+    }
+
+    public function testLargeBody(): void
+    {
+        $server = $this->createServer($this->createGrant());
+        $tokens = 'subject_token=' . str_repeat('a', 65536) . '&actor_token=' . str_repeat('b', 65536);
+        $request = self::createFormRequest(['resource' => self::API], $tokens . '&resource=urn%3Aexample%3Ab&resource=' . self::API);
+
+        // Two of the longest tokens that are accepted still leave room for everything else
+        $server->respondToAccessTokenRequest($request, new Response());
+        self::assertSame(['urn:example:b', self::API], $this->policy->request?->getResources());
+
+        $this->policy->request = null;
+        $this->persisted = [];
+
+        foreach (['resource', 'audience'] as $parameter) {
+            $request = self::createFormRequest([$parameter => 'urn:example:b'], str_repeat('&', 262144) . $parameter . '=urn:example:b');
+
+            try {
+                $server->respondToAccessTokenRequest($request, new Response());
+                self::fail('The body is too large');
+            } catch (OAuthServerException $exception) {
+                self::assertSame('invalid_request', $exception->getErrorType());
+                self::assertSame(413, $exception->getHttpStatusCode());
+            }
+
+            self::assertNull($this->policy->request);
+            self::assertSame([], $this->persisted);
+        }
     }
 
     // Integration
