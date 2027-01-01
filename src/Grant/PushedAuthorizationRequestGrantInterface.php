@@ -27,7 +27,7 @@ interface PushedAuthorizationRequestGrantInterface
     /**
      * Authenticate the client as at the token endpoint (RFC 9126 section 2.1). A public client is only identified.
      *
-     * @throws OAuthServerException
+     * @throws OAuthServerException With the error `unauthorized_client` if the client may not use this grant
      */
     public function authenticatePushedAuthorizationRequestClient(ServerRequestInterface $request): ClientEntityInterface;
 }

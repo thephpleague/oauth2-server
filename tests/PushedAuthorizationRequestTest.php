@@ -442,6 +442,56 @@ class PushedAuthorizationRequestTest extends TestCase
         }
     }
 
+    /**
+     * The grant that is enabled first must not hide the mistake because the client may only use another one.
+     */
+    public function testErrorsForAClientThatMayNotUseEveryGrant(): void
+    {
+        $client = new class () extends ClientEntity {
+            public function supportsGrantType(string $grantType): bool
+            {
+                return $grantType === 'implicit';
+            }
+        };
+        $client->setIdentifier('confidential');
+        $client->setRedirectUri(self::REDIRECT_URI);
+        $client->setConfidential();
+        $this->clients['confidential'] = $client;
+        $push = fn (array $changes): string => $this->push(
+            $this->createServer(),
+            $this->createPushRequest(array_merge(self::CONFIDENTIAL, $changes))
+        );
+
+        $this->catchError(fn () => $push(['response_type' => 'foo']), 'unsupported_response_type');
+        $this->catchError(fn () => $push(['response_type' => '', 'request_uri' => 'x']), 'invalid_request');
+        $this->catchError(fn () => $push(['response_type' => 'foo', 'client_secret' => 'wrong']), 'invalid_client', 401);
+        $this->catchError(fn () => $push(['response_type' => 'code']), 'unauthorized_client');
+        self::assertSame([], $this->repository->payloads);
+
+        $push(['response_type' => 'token']);
+        self::assertCount(1, $this->repository->payloads);
+    }
+
+    public function testErrorForAClientThatMayNotUseAnyGrant(): void
+    {
+        $client = new class () extends ClientEntity {
+            public function supportsGrantType(string $grantType): bool
+            {
+                return false;
+            }
+        };
+        $client->setIdentifier('confidential');
+        $this->clients['confidential'] = $client;
+
+        $this->catchError(
+            fn () => $this->push(
+                $this->createServer(),
+                $this->createPushRequest(array_merge(self::CONFIDENTIAL, ['response_type' => 'foo']))
+            ),
+            'unauthorized_client'
+        );
+    }
+
     public function testPublicClientNeedsPkce(): void
     {
         $parameters = self::PUBLIC;

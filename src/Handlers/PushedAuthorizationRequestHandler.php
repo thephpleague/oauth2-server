@@ -15,6 +15,7 @@ namespace League\OAuth2\Server\Handlers;
 use DateInterval;
 use DateTimeImmutable;
 use InvalidArgumentException;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\GrantTypeInterface;
 use League\OAuth2\Server\Grant\PushedAuthorizationRequestGrantInterface;
@@ -114,9 +115,7 @@ final class PushedAuthorizationRequestHandler
         $authorizationHttpRequest = self::withQuery($request, $query);
         $parameters = $authorizationHttpRequest->getQueryParams();
 
-        [$grantType, $isResponsible] = $this->selectGrantType($authorizationHttpRequest, $grantTypes);
-
-        $client = $grantType->authenticatePushedAuthorizationRequestClient($request);
+        [$grantType, $client] = $this->authenticateClient($request, $authorizationHttpRequest, $grantTypes);
 
         if (isset($parameters['request_uri'])) {
             throw OAuthServerException::invalidRequest('request_uri', 'The `request_uri` parameter cannot be pushed');
@@ -138,7 +137,7 @@ final class PushedAuthorizationRequestHandler
             throw OAuthServerException::invalidRequest('response_type');
         }
 
-        if (!$isResponsible) {
+        if ($grantType === null) {
             throw OAuthServerException::unsupportedResponseType();
         }
 
@@ -291,39 +290,52 @@ final class PushedAuthorizationRequestHandler
     }
 
     /**
-     * Find the grant that handles the request. If there is none, another one can still authenticate the client, so that
-     * clients are always authenticated first (RFC 9126 section 2.1).
+     * Authenticate the client with the grant that handles the request. If there is none, another one that the client may
+     * use does it, so that clients are always authenticated first (RFC 9126 section 2.1).
      *
      * @param GrantTypeInterface[] $grantTypes
      *
-     * @return array{0: GrantTypeInterface&PushedAuthorizationRequestGrantInterface, 1: bool}
+     * @return array{0: GrantTypeInterface|null, 1: ClientEntityInterface} Null if no grant handles the request
      *
-     * @throws LogicException If no grant is enabled that uses the authorization endpoint
+     * @throws OAuthServerException
+     * @throws LogicException       If no grant is enabled that uses the authorization endpoint
      */
-    private function selectGrantType(ServerRequestInterface $authorizationHttpRequest, array $grantTypes): array
-    {
+    private function authenticateClient(
+        ServerRequestInterface $request,
+        ServerRequestInterface $authorizationHttpRequest,
+        array $grantTypes
+    ): array {
         $query = $authorizationHttpRequest->getQueryParams();
-        $fallback = null;
+        $grantTypes = array_filter(
+            $grantTypes,
+            static fn (GrantTypeInterface $grantType): bool => $grantType instanceof PushedAuthorizationRequestGrantInterface
+        );
 
-        foreach ($grantTypes as $grantType) {
-            if (!$grantType instanceof PushedAuthorizationRequestGrantInterface) {
-                continue;
+        if (isset($query['response_type'], $query['client_id']) && is_string($query['response_type'])) {
+            foreach ($grantTypes as $grantType) {
+                if ($grantType->canRespondToAuthorizationRequest($authorizationHttpRequest)) {
+                    return [$grantType, $grantType->authenticatePushedAuthorizationRequestClient($request)];
+                }
             }
-
-            if (
-                isset($query['response_type'], $query['client_id'])
-                && is_string($query['response_type'])
-                && $grantType->canRespondToAuthorizationRequest($authorizationHttpRequest)
-            ) {
-                return [$grantType, true];
-            }
-
-            $fallback ??= $grantType;
         }
 
-        return $fallback !== null
-            ? [$fallback, false]
-            : throw new LogicException('Pushed authorization requests need a grant that uses the authorization endpoint');
+        $unauthorized = null;
+
+        foreach ($grantTypes as $grantType) {
+            try {
+                return [null, $grantType->authenticatePushedAuthorizationRequestClient($request)];
+            } catch (OAuthServerException $exception) {
+                // It says nothing about the request if the client may not use this grant
+                if ($exception->getErrorType() !== 'unauthorized_client') {
+                    throw $exception;
+                }
+
+                $unauthorized ??= $exception;
+            }
+        }
+
+        throw $unauthorized
+            ?? new LogicException('Pushed authorization requests need a grant that uses the authorization endpoint');
     }
 
     /**
