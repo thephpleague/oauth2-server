@@ -224,6 +224,19 @@ class ClientAssertionValidatorTest extends TestCase
         );
     }
 
+    public function testDepthIsLimited(): void
+    {
+        $nested = [];
+
+        for ($levels = 1; $levels < 14; ++$levels) {
+            $nested = [$nested];
+        }
+
+        // The claims are the first of 16 levels, and the content of the innermost array is the last
+        $this->assertAccepted(self::createAssertion(['x' => $nested]));
+        $this->assertRejected('The client assertion is malformed', self::createAssertion(['x' => [$nested]]));
+    }
+
     public function testRejectsManipulatedAssertion(): void
     {
         [$header, $claims, $signature] = explode('.', self::createAssertion());
