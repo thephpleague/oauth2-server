@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Support for RFC 9470 step up authentication. `AuthCodeGrant::enableStepUpAuthentication()` (also available on the implicit grant) makes the authorization server honour `acr_values` and `max_age`, and answer with the `unmet_authentication_requirements` error if the authentication reported by the application does not meet them
+- Access tokens whose entity implements `AuthenticationContextAwareInterface` carry the `acr` and `auth_time` claims, which stay the same when the token is refreshed
+- `ResourceServer::requireAuthentication()` to require certain `acr` values or a maximum authentication age, and `OAuthServerException::insufficientUserAuthentication()` for the challenge
+- `BearerTokenValidator` adds the request attributes `oauth_acr` and `oauth_auth_time` if the token has these claims
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
