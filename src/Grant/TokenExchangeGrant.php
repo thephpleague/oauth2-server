@@ -332,6 +332,14 @@ class TokenExchangeGrant extends AbstractGrant
         $subjectToken = $exchange->getSubjectToken();
 
         if (!$subjectToken->representsClient()) {
+            // The `sub` and `aud` of the new token would be the same, as in a token the client got for itself
+            if ($subjectToken->getSubject() === $exchange->getClient()->getIdentifier()) {
+                throw OAuthServerException::invalidRequest(
+                    'subject_token',
+                    'The subject has the same identifier as the client'
+                );
+            }
+
             return $subjectToken->getSubject();
         }
 

@@ -692,6 +692,18 @@ class TokenExchangeGrantTest extends TestCase
         self::assertSame('5', self::getClaims($this->exchange($grant, $parameters))['sub']);
     }
 
+    public function testUserWithTheIdentifierOfTheClientDoesNotBecomeTheClient(): void
+    {
+        $parameters = ['subject_token' => JwtFactory::create(['sub' => 'gateway', 'aud' => 'frontend'])];
+
+        $this->assertRefused('invalid_request', $this->createGrant(), $parameters);
+        $this->assertRefused(
+            'invalid_request',
+            $this->createGrant(static fn () => TokenExchangeApproval::impersonation()->withClientAsSubject()),
+            $parameters
+        );
+    }
+
     // Sender-constrained tokens
 
     public function testSenderConstrainedTokens(): void
