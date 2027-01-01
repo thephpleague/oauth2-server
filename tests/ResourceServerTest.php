@@ -101,12 +101,17 @@ class ResourceServerTest extends TestCase
         $server = $this->createServer();
         $server->setBearerChallenge($this->challenge());
 
+        // PSR-7 implementations do not have to trim header values
+        $untrimmedRequest = $this->createMock(ServerRequestInterface::class);
+        $untrimmedRequest->method('hasHeader')->willReturn(true);
+        $untrimmedRequest->method('getHeader')->willReturn([' Bearer abc']);
+
         foreach (
             [
                 [$this->requestWithExpiredToken(), 'Access token could not be verified'],
                 [$this->bearerRequest(), 'The JWT string must have two dots'],
                 [$this->bearerRequest('bearer'), 'The JWT string must have two dots'],
-                [$this->bearerRequest(' Bearer'), 'The JWT string must have two dots'],
+                [$untrimmedRequest, 'The JWT string must have two dots'],
             ] as [$request, $hint]
         ) {
             $exception = $this->reject($server, $request);
