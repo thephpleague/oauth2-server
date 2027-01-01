@@ -133,6 +133,15 @@ class ImplicitGrant extends AbstractAuthorizeGrant
             )
         );
 
+        $this->refuseDPoPKeyThumbprint(
+            $request,
+            $this->makeRedirectUri(
+                $redirectUri ?? $this->getClientRedirectUri($client),
+                $stateParameter !== null ? ['state' => $stateParameter] : [],
+                $this->queryDelimiter
+            )
+        );
+
         $authorizationRequest = $this->createAuthorizationRequest();
         $authorizationRequest->setGrantTypeId($this->getIdentifier());
         $authorizationRequest->setClient($client);

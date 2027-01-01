@@ -116,6 +116,9 @@ class RefreshTokenGrant extends AbstractGrant
         // Validate refresh token
         try {
             $refreshToken = $this->decrypt($encryptedRefreshToken);
+        } catch (OAuthServerException $e) {
+            // Bound to another DPoP key
+            throw $e;
         } catch (Exception $e) {
             throw OAuthServerException::invalidRefreshToken('Cannot decrypt the refresh token', $e);
         }

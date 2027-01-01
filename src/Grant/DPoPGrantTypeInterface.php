@@ -27,7 +27,9 @@ interface DPoPGrantTypeInterface
      * in another one.
      *
      * @param bool                     $required      Whether the grant may only issue tokens that are bound to a key
-     * @param non-empty-string|null    $keyThumbprint The key that the client has proven to have
+     * @param non-empty-string|null    $keyThumbprint The key that the client has proven to have. In
+     *                                                completeAuthorizationRequest() it is the one from the `dpop_jkt`
+     *                                                parameter, which the authorization code has to be bound to
      * @param (Closure(): void)|null   $claimProof    Uses up the DPoP proof, or throws an OAuthServerException if that
      *                                                has happened before. Null if there is no proof. To be called once
      *                                                the client is authenticated and the request turned out to be valid,

@@ -60,7 +60,10 @@ use function trim;
 abstract class AbstractGrant implements GrantTypeInterface, DPoPGrantTypeInterface
 {
     use EmitterAwarePolyfill;
-    use CryptTrait;
+    use CryptTrait {
+        encrypt as private encryptData;
+        decrypt as private decryptData;
+    }
     use DPoPGrantTrait;
 
     protected const SCOPE_DELIMITER_STRING = ' ';
@@ -141,6 +144,32 @@ abstract class AbstractGrant implements GrantTypeInterface, DPoPGrantTypeInterfa
     public function revokeRefreshTokens(bool $willRevoke): void
     {
         $this->revokeRefreshTokens = $willRevoke;
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * @throws LogicException Also if this is an authorization code that lost its DPoP binding
+     */
+    protected function encrypt(string $unencryptedData): string
+    {
+        $this->assertCodeIsBound($unencryptedData);
+
+        return $this->encryptData($unencryptedData);
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * @throws LogicException
+     * @throws OAuthServerException If this is a code or refresh token that is bound to another DPoP key
+     */
+    protected function decrypt(string $encryptedData): string
+    {
+        $data = $this->decryptData($encryptedData);
+        $this->assertPayloadIsNotBoundToAnotherKey($data);
+
+        return $data;
     }
 
     /**

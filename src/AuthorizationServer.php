@@ -15,8 +15,10 @@ namespace League\OAuth2\Server;
 use Closure;
 use DateInterval;
 use Defuse\Crypto\Key;
+use Error;
 use League\OAuth2\Server\DPoP\DPoPProof;
 use League\OAuth2\Server\DPoP\DPoPProofValidator;
+use League\OAuth2\Server\Entities\DPoPClientEntityInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -26,6 +28,7 @@ use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
+use League\OAuth2\Server\RequestTypes\DPoPAuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\AbstractResponseType;
 use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
 use League\OAuth2\Server\ResponseTypes\DPoPResponseTypeInterface;
@@ -34,6 +37,11 @@ use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
+
+use function is_array;
+use function is_string;
+use function json_decode;
+use function strcasecmp;
 
 class AuthorizationServer implements EmitterAwareInterface
 {
@@ -129,7 +137,11 @@ class AuthorizationServer implements EmitterAwareInterface
 
         foreach ($this->enabledGrantTypes as $grantType) {
             if ($grantType->canRespondToAuthorizationRequest($request)) {
-                return $this->withDPoP($grantType)->validateAuthorizationRequest($request);
+                $authRequest = $this->withDPoP($grantType)->validateAuthorizationRequest($request);
+                $this->assertDPoPParameterIsKept($request, $authRequest);
+                $this->assertDPoPClientIsSupported($grantType, $authRequest);
+
+                return $authRequest;
             }
         }
 
@@ -143,7 +155,10 @@ class AuthorizationServer implements EmitterAwareInterface
         AuthorizationRequestInterface $authRequest,
         ResponseInterface $response
     ): ResponseInterface {
-        return $this->withDPoP($this->enabledGrantTypes[$authRequest->getGrantTypeId()])
+        $grantType = $this->enabledGrantTypes[$authRequest->getGrantTypeId()];
+        $this->assertDPoPClientIsSupported($grantType, $authRequest);
+
+        return $this->withDPoP($grantType, self::getDPoPKeyThumbprint($authRequest))
             ->completeAuthorizationRequest($authRequest)
             ->generateHttpResponse($response);
     }
@@ -209,7 +224,10 @@ class AuthorizationServer implements EmitterAwareInterface
             // In case the grant has not done it. A proof must never be accepted without this
             $claimProof();
 
-            return $this->addDPoPNonce($tokenResponse->generateHttpResponse($response), $dpopProof);
+            $response = $tokenResponse->generateHttpResponse($response);
+            $this->assertDPoPTokenType($response);
+
+            return $this->addDPoPNonce($response, $dpopProof);
         }
 
         throw OAuthServerException::unsupportedGrantType();
@@ -253,8 +271,9 @@ class AuthorizationServer implements EmitterAwareInterface
      * of public clients are bound to the key too, and the `dpop_jkt` parameter of an authorization request binds the
      * authorization code.
      *
-     * @param bool $required Whether to reject token requests without a DPoP proof, and the implicit grant. To require
-     *                       it from some clients only, implement DPoPClientEntityInterface
+     * @param bool $required Whether to reject token requests without a DPoP proof, and grants that issue tokens without
+     *                       one, such as the implicit grant. To require it from some clients only, implement
+     *                       DPoPClientEntityInterface
      */
     public function enableDPoP(DPoPProofValidator $proofValidator, bool $required = false): void
     {
@@ -325,9 +344,87 @@ class AuthorizationServer implements EmitterAwareInterface
         }
 
         // The client would get a token that is not bound to its key
-        return $keyThumbprint === null ? $grantType : throw new LogicException(
-            'The grant type must implement ' . DPoPGrantTypeInterface::class . ' to support DPoP'
-        );
+        return $keyThumbprint === null && $this->dpopRequired === false
+            ? $grantType
+            : throw self::grantWithoutDPoPSupport();
+    }
+
+    private static function grantWithoutDPoPSupport(): LogicException
+    {
+        return new LogicException('The grant type must implement ' . DPoPGrantTypeInterface::class . ' to support DPoP');
+    }
+
+    /**
+     * @return non-empty-string|null
+     */
+    private static function getDPoPKeyThumbprint(AuthorizationRequestInterface $authRequest): ?string
+    {
+        return $authRequest instanceof DPoPAuthorizationRequestInterface ? $authRequest->getDPoPKeyThumbprint() : null;
+    }
+
+    /**
+     * @throws LogicException If the grant ignored the `dpop_jkt` parameter
+     */
+    private function assertDPoPParameterIsKept(
+        ServerRequestInterface $request,
+        AuthorizationRequestInterface $authRequest
+    ): void {
+        $keyThumbprint = $request->getQueryParams()['dpop_jkt'] ?? '';
+
+        if (
+            $this->dpopProofValidator !== null
+            && $keyThumbprint !== ''
+            && $keyThumbprint !== self::getDPoPKeyThumbprint($authRequest)
+        ) {
+            throw new LogicException('The grant type must pass the dpop_jkt parameter on to the authorization request');
+        }
+    }
+
+    /**
+     * Other grants cannot know that a client must use DPoP. At the token endpoint the response type checks it.
+     *
+     * @throws LogicException
+     */
+    private function assertDPoPClientIsSupported(
+        GrantTypeInterface $grantType,
+        AuthorizationRequestInterface $authRequest
+    ): void {
+        if ($grantType instanceof DPoPGrantTypeInterface) {
+            return;
+        }
+
+        try {
+            $client = $authRequest->getClient();
+        } catch (Error) {
+            // A custom grant does not have to set the client
+            return;
+        }
+
+        if ($client instanceof DPoPClientEntityInterface && $client->hasDPoPBoundAccessTokens()) {
+            throw self::grantWithoutDPoPSupport();
+        }
+    }
+
+    /**
+     * Notice when a custom response type presents a bound token as a Bearer token.
+     *
+     * @throws LogicException
+     */
+    private function assertDPoPTokenType(ResponseInterface $response): void
+    {
+        $body = $response->getBody();
+
+        // Some streams send everything right away
+        if (!$body->isReadable() || !$body->isSeekable()) {
+            return;
+        }
+
+        $parameters = json_decode((string) $body, true);
+        $tokenType = is_array($parameters) ? $parameters['token_type'] ?? null : null;
+
+        if (!is_string($tokenType) || strcasecmp($tokenType, 'DPoP') !== 0) {
+            throw new LogicException('The `token_type` of a response with a DPoP-bound access token must be "DPoP"');
+        }
     }
 
     private function setDPoPKeyThumbprint(ResponseTypeInterface $responseType, DPoPProof $dpopProof): void

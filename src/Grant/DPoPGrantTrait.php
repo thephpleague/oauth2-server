@@ -24,8 +24,11 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\RequestTypes\DPoPAuthorizationRequestInterface;
 use LogicException;
 use Psr\Http\Message\ServerRequestInterface;
+use SensitiveParameter;
 
+use function is_array;
 use function is_string;
+use function json_decode;
 
 /**
  * The DPoP part of {@see AbstractGrant}.
@@ -144,6 +147,97 @@ trait DPoPGrantTrait
     }
 
     /**
+     * Refuse a code or refresh token that is bound to another key. This is the last resort for grants that override the
+     * methods with the actual checks.
+     *
+     * @param string $payload The decrypted code or refresh token
+     *
+     * @throws OAuthServerException
+     */
+    private function assertPayloadIsNotBoundToAnotherKey(
+        #[SensitiveParameter]
+        string $payload
+    ): void {
+        $payload = json_decode($payload, true);
+
+        if (is_array($payload) && $this->isBoundToAnotherKey($payload['dpop_jkt'] ?? null)) {
+            throw OAuthServerException::invalidGrant('The code or token is bound to another DPoP key');
+        }
+    }
+
+    /**
+     * Notice when a grant that builds its own authorization code leaves out the key of the authorization request.
+     *
+     * @param string $payload What is about to be encrypted
+     *
+     * @throws LogicException
+     */
+    private function assertCodeIsBound(
+        #[SensitiveParameter]
+        string $payload
+    ): void {
+        if ($this->dpopKeyThumbprint === null || $this->claimDPoPProof !== null) {
+            return;
+        }
+
+        $payload = json_decode($payload, true);
+
+        if (
+            is_array($payload)
+            && isset($payload['auth_code_id'])
+            && ($payload['dpop_jkt'] ?? null) !== $this->dpopKeyThumbprint
+        ) {
+            throw new LogicException(
+                'The authorization code must be bound to the DPoP key. Add getAuthCodeBinding() to its payload'
+            );
+        }
+    }
+
+    /**
+     * Get the member that binds the authorization code to the key in the `dpop_jkt` parameter. A grant that builds its
+     * own payload must add it.
+     *
+     * @return array{dpop_jkt?: non-empty-string}
+     */
+    protected function getAuthCodeBinding(AuthorizationRequestInterface $authorizationRequest): array
+    {
+        $keyThumbprint = $authorizationRequest instanceof DPoPAuthorizationRequestInterface
+            ? $authorizationRequest->getDPoPKeyThumbprint()
+            : null;
+
+        return $keyThumbprint === null ? [] : ['dpop_jkt' => $keyThumbprint];
+    }
+
+    /**
+     * Refuse the `dpop_jkt` parameter, for grants that issue tokens at the authorization endpoint. Ignoring it would give
+     * the client a Bearer token where it expects a bound one.
+     *
+     * @param string $redirectUri Where to send the error
+     *
+     * @throws OAuthServerException
+     */
+    protected function refuseDPoPKeyThumbprint(ServerRequestInterface $request, string $redirectUri): void
+    {
+        if ($this->dpopEnabled && ($request->getQueryParams()['dpop_jkt'] ?? '') !== '') {
+            throw self::invalidDPoPKeyThumbprint($redirectUri, 'This grant cannot issue DPoP-bound access tokens');
+        }
+    }
+
+    private static function invalidDPoPKeyThumbprint(string $redirectUri, ?string $hint = null): OAuthServerException
+    {
+        $exception = OAuthServerException::invalidRequest('dpop_jkt', $hint);
+
+        return new OAuthServerException(
+            $exception->getMessage(),
+            $exception->getCode(),
+            $exception->getErrorType(),
+            $exception->getHttpStatusCode(),
+            $exception->getHint(),
+            $redirectUri
+        );
+    }
+
+    /**
      * Bind the authorization code to the key in the `dpop_jkt` parameter (RFC 9449, section 10). Without DPoP the
      * parameter is ignored, like any unknown parameter.
      *
@@ -164,16 +258,7 @@ trait DPoPGrantTrait
         }
 
         if (!is_string($keyThumbprint) || !JsonWebKey::isThumbprint($keyThumbprint)) {
-            $exception = OAuthServerException::invalidRequest('dpop_jkt');
-
-            throw new OAuthServerException(
-                $exception->getMessage(),
-                $exception->getCode(),
-                $exception->getErrorType(),
-                $exception->getHttpStatusCode(),
-                $exception->getHint(),
-                $redirectUri
-            );
+            throw self::invalidDPoPKeyThumbprint($redirectUri);
         }
 
         if (!$authorizationRequest instanceof DPoPAuthorizationRequestInterface) {
