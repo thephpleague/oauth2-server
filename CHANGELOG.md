@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in support for RFC 9068 JWT access tokens: `JwtProfileAccessTokenTrait` issues them and `JwtProfileTokenValidator` validates them (PR #XXXX)
+- `OAuthServerException::invalidToken()`, which responds with the `invalid_token` error of RFC 6750 and a `WWW-Authenticate` header (PR #XXXX)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
