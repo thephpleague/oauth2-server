@@ -138,7 +138,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
             $this->validateCodeChallenge($authCodePayload, $codeVerifier);
         }
 
-        $authenticationContext = AuthenticationContext::fromClaims((array) $authCodePayload);
+        $authenticationContext = AuthenticationContext::fromPayload((array) $authCodePayload);
 
         if ($authenticationContext !== null) {
             $this->assertAuthenticationContextSupport($client, $scopes, $authCodePayload->user_id);
@@ -386,7 +386,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant
                 'expire_time'           => (new DateTimeImmutable())->add($this->authCodeTTL)->getTimestamp(),
                 'code_challenge'        => $authorizationRequest->getCodeChallenge(),
                 'code_challenge_method' => $authorizationRequest->getCodeChallengeMethod(),
-                ...$authenticationContext?->toClaims() ?? [],
+                ...$authenticationContext?->toPayload() ?? [],
             ];
 
             $jsonPayload = json_encode($payload);

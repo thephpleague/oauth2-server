@@ -44,7 +44,7 @@ class BearerTokenResponse extends AbstractResponseType
                     'scopes'           => $this->accessToken->getScopes(),
                     'user_id'          => $this->accessToken->getUserIdentifier(),
                     'expire_time'      => $this->refreshToken->getExpiryDateTime()->getTimestamp(),
-                    ...$this->getAuthenticationClaims(),
+                    ...$this->getRefreshTokenAuthenticationContext(),
             ]);
 
             if ($refreshTokenPayload === false) {
@@ -72,17 +72,17 @@ class BearerTokenResponse extends AbstractResponseType
     }
 
     /**
-     * The `acr` and `auth_time` to store in the refresh token, so that they
-     * stay the same when the access token is renewed (RFC 9470, section 6.1).
-     * A subclass that builds its own refresh token payload must add them, or
-     * the next access token will not have them.
+     * The member of the refresh token that holds the `acr` and `auth_time`, so
+     * that they stay the same when the access token is renewed (RFC 9470,
+     * section 6.1). A subclass that builds its own refresh token payload must
+     * add it, or the next access token will not have them.
      *
-     * @return array{acr?: string, auth_time?: int}
+     * @return array{authentication_context?: array{acr?: string, auth_time?: int}}
      */
-    protected function getAuthenticationClaims(): array
+    protected function getRefreshTokenAuthenticationContext(): array
     {
         return $this->accessToken instanceof AuthenticationContextAwareInterface
-            ? $this->accessToken->getAuthenticationContext()?->toClaims() ?? []
+            ? $this->accessToken->getAuthenticationContext()?->toPayload() ?? []
             : [];
     }
 

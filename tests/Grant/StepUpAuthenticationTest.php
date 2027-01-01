@@ -41,7 +41,6 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 
-use function array_intersect_key;
 use function json_decode;
 use function json_encode;
 use function parse_str;
@@ -58,8 +57,6 @@ use const PHP_URL_QUERY;
 class StepUpAuthenticationTest extends TestCase
 {
     private const REDIRECT_URI = 'https://client.example.com/callback';
-
-    private const AUTHENTICATION_CLAIMS = ['acr' => true, 'auth_time' => true];
 
     private Key $encryptionKey;
 
@@ -308,7 +305,7 @@ class StepUpAuthenticationTest extends TestCase
         $this->approve($request, 'pwd', 1000);
 
         $payload = $this->decrypt($this->complete($server, $request)['code']);
-        self::assertSame(['acr' => 'pwd', 'auth_time' => 1000], array_intersect_key($payload, self::AUTHENTICATION_CLAIMS));
+        self::assertSame(['acr' => 'pwd', 'auth_time' => 1000], $payload['authentication_context']);
     }
 
     public function testParametersAreIgnoredIfDisabled(): void
@@ -324,10 +321,10 @@ class StepUpAuthenticationTest extends TestCase
             $request->setAuthorizationApproved(true);
             $code = $this->complete($server, $request)['code'];
 
-            self::assertSame([], array_intersect_key($this->decrypt($code), self::AUTHENTICATION_CLAIMS));
+            self::assertArrayNotHasKey('authentication_context', $this->decrypt($code));
 
             $token = $this->requestToken($server, ['grant_type' => 'authorization_code', 'code' => $code]);
-            self::assertSame([], array_intersect_key($this->decrypt($token['refresh_token']), self::AUTHENTICATION_CLAIMS));
+            self::assertArrayNotHasKey('authentication_context', $this->decrypt($token['refresh_token']));
             self::assertNull($this->useToken($token['access_token'])->getAttribute('oauth_acr'));
             self::assertNull($this->useToken($token['access_token'])->getAttribute('oauth_auth_time'));
         }
@@ -480,7 +477,7 @@ class StepUpAuthenticationTest extends TestCase
         $authTime = time() - 240;
         $this->approve($request, null, $authTime);
 
-        self::assertSame($authTime, $this->decrypt($this->complete($server, $request)['code'])['auth_time']);
+        self::assertSame($authTime, $this->decrypt($this->complete($server, $request)['code'])['authentication_context']['auth_time']);
     }
 
     public function testDeniedRequestNeedsNoContext(): void
@@ -544,7 +541,7 @@ class StepUpAuthenticationTest extends TestCase
         $request = $this->authorize($server, ['max_age' => '60', 'acr_values' => 'mfa']);
         $this->approve($request, 'mfa', time() + 30);
 
-        $payload = $this->decrypt($this->complete($server, $request)['code']);
+        $payload = $this->decrypt($this->complete($server, $request)['code'])['authentication_context'];
         self::assertLessThanOrEqual(time(), $payload['auth_time']);
         self::assertGreaterThan(time() - 10, $payload['auth_time']);
         self::assertSame('mfa', $payload['acr']);
@@ -608,7 +605,7 @@ class StepUpAuthenticationTest extends TestCase
 
         $this->requestToken($this->server(), [
             'grant_type' => 'refresh_token',
-            'refresh_token' => $this->refreshToken(['acr' => 'mfa', 'auth_time' => 1000]),
+            'refresh_token' => $this->refreshToken(['authentication_context' => ['acr' => 'mfa', 'auth_time' => 1000]]),
         ]);
     }
 
@@ -631,7 +628,14 @@ class StepUpAuthenticationTest extends TestCase
     {
         $server = $this->server();
 
-        foreach ([[], ['acr' => ['mfa'], 'auth_time' => '1000']] as $members) {
+        $payloads = [
+            [],
+            ['authentication_context' => ['acr' => ['mfa'], 'auth_time' => '1000']],
+            ['authentication_context' => 'mfa'],
+            ['authentication_context' => null],
+        ];
+
+        foreach ($payloads as $members) {
             $token = $this->requestToken($server, [
                 'grant_type' => 'refresh_token',
                 'refresh_token' => $this->refreshToken($members),
@@ -640,7 +644,38 @@ class StepUpAuthenticationTest extends TestCase
 
             self::assertNull($request->getAttribute('oauth_acr'));
             self::assertNull($request->getAttribute('oauth_auth_time'));
-            self::assertSame([], array_intersect_key($this->decrypt($token['refresh_token']), self::AUTHENTICATION_CLAIMS));
+            self::assertArrayNotHasKey('authentication_context', $this->decrypt($token['refresh_token']));
+        }
+    }
+
+    /**
+     * Applications may store these names themselves, for example for ID tokens. Nobody has checked the values.
+     */
+    public function testValuesOfTheApplicationAreNotAContext(): void
+    {
+        $values = ['acr' => 'mfa', 'auth_time' => 1000];
+        $code = $this->encrypt($values + [
+            'client_id' => 'client',
+            'redirect_uri' => null,
+            'auth_code_id' => 'code',
+            'scopes' => [],
+            'user_id' => '123',
+            'expire_time' => time() + 100,
+        ]);
+        $parameters = [
+            ['grant_type' => 'authorization_code', 'code' => $code],
+            ['grant_type' => 'refresh_token', 'refresh_token' => $this->refreshToken($values)],
+        ];
+
+        foreach ([[false, false], [false, true], [true, false], [true, true]] as [$enabled, $this->entityIsAware]) {
+            foreach ($parameters as $requestParameters) {
+                $request = $this->useToken(
+                    $this->requestToken($this->server($enabled), $requestParameters)['access_token']
+                );
+
+                self::assertNull($request->getAttribute('oauth_acr'));
+                self::assertNull($request->getAttribute('oauth_auth_time'));
+            }
         }
     }
 
@@ -649,7 +684,7 @@ class StepUpAuthenticationTest extends TestCase
         $server = $this->server();
         $this->requestToken($server, [
             'grant_type' => 'refresh_token',
-            'refresh_token' => $this->refreshToken(['acr' => 'mfa', 'auth_time' => 1000]),
+            'refresh_token' => $this->refreshToken(['authentication_context' => ['acr' => 'mfa', 'auth_time' => 1000]]),
         ]);
         $token = $this->requestToken($server, [
             'grant_type' => 'refresh_token',

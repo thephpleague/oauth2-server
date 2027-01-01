@@ -33,6 +33,12 @@ use function preg_match;
  */
 final class AuthenticationContext
 {
+    /**
+     * The member of authorization codes and refresh tokens that holds the values. Applications may already store an
+     * `acr` or `auth_time` of their own there, for example for ID tokens, which nobody has checked.
+     */
+    private const PAYLOAD_MEMBER = 'authentication_context';
+
     private readonly ?DateTimeImmutable $authTime;
 
     /**
@@ -95,6 +101,32 @@ final class AuthenticationContext
         }
 
         return $claims;
+    }
+
+    /**
+     * Read what {@see toPayload()} has stored in an authorization code or a refresh token.
+     *
+     * @internal
+     *
+     * @param array<array-key, mixed> $payload
+     */
+    public static function fromPayload(array $payload): ?self
+    {
+        return self::fromClaims((array) ($payload[self::PAYLOAD_MEMBER] ?? []));
+    }
+
+    /**
+     * The member to add to the payload of an authorization code or a refresh token.
+     *
+     * @internal
+     *
+     * @return array{authentication_context?: array{acr?: string, auth_time?: int}}
+     */
+    public function toPayload(): array
+    {
+        $claims = $this->toClaims();
+
+        return $claims === [] ? [] : [self::PAYLOAD_MEMBER => $claims];
     }
 
     public function getAcr(): ?string

@@ -78,7 +78,7 @@ class RefreshTokenGrant extends AbstractGrant
         $scopes = $this->scopeRepository->finalizeScopes($scopes, $this->getIdentifier(), $client, $userId);
 
         // The user has not authenticated again, so the values of the original authentication remain (RFC 9470, section 6.1)
-        $authenticationContext = AuthenticationContext::fromClaims($oldRefreshToken);
+        $authenticationContext = AuthenticationContext::fromPayload($oldRefreshToken);
 
         if ($authenticationContext !== null) {
             $this->assertAuthenticationContextSupport($client, $scopes, $userId);
