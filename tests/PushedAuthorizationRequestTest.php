@@ -631,15 +631,15 @@ class PushedAuthorizationRequestTest extends TestCase
     public function testBodyOfAnotherContentTypeIsNotUsed(): void
     {
         $server = $this->createServer();
-        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=urn:a&resource=urn:b')
+        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=https://a.example&resource=https://b.example')
             ->withHeader('Content-Type', 'text/plain');
         $resolved = $server->resolvePushedAuthorizationRequest($this->createAuthorizeRequest([
             'client_id' => 'confidential',
             'request_uri' => $this->push($server, $request),
         ]));
 
-        self::assertStringNotContainsString('resource=urn%3Aa', $resolved->getUri()->getQuery());
-        self::assertStringContainsString('resource=urn%3Ab', $resolved->getUri()->getQuery());
+        self::assertStringNotContainsString('resource=https%3A%2F%2Fa.example', $resolved->getUri()->getQuery());
+        self::assertStringContainsString('resource=https%3A%2F%2Fb.example', $resolved->getUri()->getQuery());
     }
 
     public function testSpacesAroundTheClientIdAreIgnored(): void
@@ -659,7 +659,7 @@ class PushedAuthorizationRequestTest extends TestCase
     public function testExtraParametersAreRestoredUnchanged(): void
     {
         $extra = 'resource=https%3A%2F%2Fa.example%2F&resource=https%3A%2F%2Fb.example%2F%3Fx%3D1%262'
-            . '&dpop_jkt=0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I&acr_values=urn%3Aa+urn%3Ab&max_age=0'
+            . '&dpop_jkt=0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I&acr_values=https%3A%2F%2Fa.example+https%3A%2F%2Fb.example&max_age=0'
             . '&claims=%7B%22id_token%22%3A%7B%22%C3%A9%22%3Anull%7D%7D&list%5B%5D=1'
             . '&a.b=c&empty=&binary=%FF%00%23&7=seven&space=+x+';
         $server = $this->createServer();
@@ -683,9 +683,9 @@ class PushedAuthorizationRequestTest extends TestCase
 
     public function testChangedParsedBodyTakesPrecedence(): void
     {
-        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=urn:a&resource=urn:b&nonce=1');
+        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=https://a.example&resource=https://b.example&nonce=1');
         $request = $request->withParsedBody(
-            array_merge(self::CONFIDENTIAL, ['state' => 'changed', 'resource' => 'urn:b', 'max_age' => 60, 'nonce' => null])
+            array_merge(self::CONFIDENTIAL, ['state' => 'changed', 'resource' => 'https://b.example', 'max_age' => 60, 'nonce' => null])
         );
         $server = $this->createServer();
 
@@ -697,7 +697,7 @@ class PushedAuthorizationRequestTest extends TestCase
         self::assertSame('changed', $resolved->getQueryParams()['state']);
         self::assertSame('60', $resolved->getQueryParams()['max_age']);
         self::assertArrayNotHasKey('nonce', $resolved->getQueryParams());
-        self::assertStringContainsString('resource=urn%3Aa&resource=urn%3Ab', $resolved->getUri()->getQuery());
+        self::assertStringContainsString('resource=https%3A%2F%2Fa.example&resource=https%3A%2F%2Fb.example', $resolved->getUri()->getQuery());
     }
 
     /**
@@ -735,7 +735,7 @@ class PushedAuthorizationRequestTest extends TestCase
     {
         $server = $this->createServer();
 
-        foreach (['resource=urn%3Aa&resource=urn%3Ab', 'resource%5B%5D=urn%3Aa&resource%5B%5D=urn%3Ab'] as $resources) {
+        foreach (['resource=https%3A%2F%2Fa.example&resource=https%3A%2F%2Fb.example', 'resource%5B%5D=https%3A%2F%2Fa.example&resource%5B%5D=https%3A%2F%2Fb.example'] as $resources) {
             // Empty pairs are not parameters
             $body = '&&' . http_build_query(self::CONFIDENTIAL) . '&' . $resources . '&';
             $resolved = $server->resolvePushedAuthorizationRequest($this->createAuthorizeRequest([
