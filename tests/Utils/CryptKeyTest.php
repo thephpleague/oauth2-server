@@ -12,6 +12,7 @@ use Throwable;
 
 use function bin2hex;
 use function chdir;
+use function chmod;
 use function copy;
 use function file_get_contents;
 use function getcwd;
@@ -22,7 +23,9 @@ use function openssl_pkey_export;
 use function openssl_pkey_new;
 use function print_r;
 use function random_bytes;
+use function restore_error_handler;
 use function rmdir;
+use function set_error_handler;
 use function sha1;
 use function substr;
 use function sys_get_temp_dir;
@@ -243,6 +246,61 @@ class CryptKeyTest extends TestCase
         $encryptedKey = self::getEncryptedPrivateKey();
 
         self::assertSame($encryptedKey, (new CryptKey($encryptedKey, 'right'))->getKeyContents());
+    }
+
+    /**
+     * @return array<string, array{string, int, ?string}>
+     */
+    public static function keyPermissionsProvider(): array
+    {
+        return [
+            'public key, world readable'           => ['public.key', 0644, null],
+            'public key, world readable, no write' => ['public.key', 0444, null],
+            'public key, owner only'               => ['public.key', 0600, null],
+            'public key, world writable'           => ['public.key', 0666, 'changing to 644 instead of 666'],
+            'public key, only world writable'      => ['public.key', 0602, 'changing to 644 instead of 602'],
+            'private key, owner only'              => ['private.key', 0600, null],
+            'private key, group'                   => ['private.key', 0660, null],
+            'private key, world readable'          => ['private.key', 0644, 'changing to 600 or 660 instead of 644'],
+            'private key, world writable'          => ['private.key', 0666, 'changing to 600 or 660 instead of 666'],
+        ];
+    }
+
+    #[DataProvider('keyPermissionsProvider')]
+    public function testKeyPermissions(string $stub, int $permissions, ?string $expectedNotice): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            self::markTestSkipped('Permissions are not checked on Windows');
+        }
+
+        $path = sys_get_temp_dir() . '/' . bin2hex(random_bytes(8)) . '.key';
+        copy(__DIR__ . '/../Stubs/' . $stub, $path);
+        chmod($path, $permissions);
+
+        $notices = [];
+        set_error_handler(static function (int $level, string $message) use (&$notices): bool {
+            $notices[] = $message;
+
+            return true;
+        });
+
+        try {
+            new CryptKey($path);
+            $noticesWithCheck = $notices;
+            new CryptKey($path, null, false);
+        } finally {
+            restore_error_handler();
+            unlink($path);
+        }
+
+        self::assertSame($noticesWithCheck, $notices, 'There must be no notice if the check is disabled');
+
+        if ($expectedNotice === null) {
+            self::assertSame([], $notices);
+        } else {
+            self::assertCount(1, $notices);
+            self::assertStringContainsString($expectedNotice, $notices[0]);
+        }
     }
 
     private static function getStub(string $name): string

@@ -85,18 +85,7 @@ class CryptKey implements CryptKeyInterface
         }
 
         if ($keyPermissionsCheck === true && PHP_OS_FAMILY !== 'Windows') {
-            // Verify the permissions of the key
-            $keyPathPerms = decoct(fileperms($this->keyPath) & 0777);
-            if (in_array($keyPathPerms, ['400', '440', '600', '640', '660'], true) === false) {
-                trigger_error(
-                    sprintf(
-                        'Key file "%s" permissions are not correct, recommend changing to 600 or 660 instead of %s',
-                        $this->keyPath,
-                        $keyPathPerms
-                    ),
-                    E_USER_NOTICE
-                );
-            }
+            $this->checkKeyPermissions();
         }
     }
 
@@ -119,7 +108,7 @@ class CryptKey implements CryptKeyInterface
     ): bool {
         $privateKey = openssl_pkey_get_private($contents, $passPhrase);
 
-        if ($privateKey === false && str_contains($contents, 'PRIVATE KEY-----')) {
+        if ($privateKey === false && $this->containsPrivateKey($contents)) {
             // OpenSSL would ask for the pass phrase on the terminal if it looked for a public key in here
             return false;
         }
@@ -137,6 +126,42 @@ class CryptKey implements CryptKeyInterface
             [OPENSSL_KEYTYPE_RSA, OPENSSL_KEYTYPE_EC],
             true
         );
+    }
+
+    private function containsPrivateKey(
+        #[SensitiveParameter]
+        string $contents
+    ): bool {
+        return str_contains($contents, 'PRIVATE KEY-----');
+    }
+
+    /**
+     * Raise a notice if the permissions of the key file are too open.
+     */
+    private function checkKeyPermissions(): void
+    {
+        $permissions = fileperms($this->keyPath) & 0777;
+
+        if ($this->containsPrivateKey($this->keyContents)) {
+            $isCorrect = in_array($permissions, [0400, 0440, 0600, 0640, 0660], true);
+            $recommended = '600 or 660';
+        } else {
+            // Everybody may read a public key, but whoever can replace it can also forge access tokens
+            $isCorrect = ($permissions & 0002) === 0;
+            $recommended = '644';
+        }
+
+        if ($isCorrect === false) {
+            trigger_error(
+                sprintf(
+                    'Key file "%s" permissions are not correct, recommend changing to %s instead of %s',
+                    $this->keyPath,
+                    $recommended,
+                    decoct($permissions)
+                ),
+                E_USER_NOTICE
+            );
+        }
     }
 
     /**
