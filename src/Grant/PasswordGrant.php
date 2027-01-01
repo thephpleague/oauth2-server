@@ -61,14 +61,17 @@ class PasswordGrant extends AbstractGrant
             $user->getIdentifier()
         );
 
+        $requestedResources = $this->getRequestedResources($request);
         $resources = $this->resolveResources(
             $request,
             $client,
             $user->getIdentifier(),
             $finalizedScopes,
-            $this->getRequestedResources($request)
+            $requestedResources
         );
-        $this->setGrantedResources($responseType, $resources);
+
+        // If the restriction was removed from the access token, the client can still ask for the same resources on refresh
+        $this->setGrantedResources($responseType, $resources === [] ? $requestedResources : $resources);
 
         // Issue and persist new access token
         $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $user->getIdentifier(), $finalizedScopes, $resources);

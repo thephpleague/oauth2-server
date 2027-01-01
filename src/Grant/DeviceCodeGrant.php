@@ -174,7 +174,9 @@ class DeviceCodeGrant extends AbstractGrant
         $finalizedScopes = $this->scopeRepository->finalizeScopes($deviceCodeEntity->getScopes(), $this->getIdentifier(), $client, $deviceCodeEntity->getUserIdentifier());
 
         $resources = $this->resolveResources($request, $client, $deviceCodeEntity->getUserIdentifier(), $finalizedScopes, $requestedResources);
-        $this->setGrantedResources($responseType, $resources);
+
+        // If the restriction was removed from the access token, the client can still ask for the same resources on refresh
+        $this->setGrantedResources($responseType, $resources === [] ? $requestedResources : $resources);
 
         // Issue and persist new access token
         $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $deviceCodeEntity->getUserIdentifier(), $finalizedScopes, $resources);

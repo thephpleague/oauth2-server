@@ -23,14 +23,22 @@ use function array_values;
  * anything is issued, as
  *
  * - {@see RequestEvent::ACCESS_TOKEN_RESOURCES_RESOLVING} for every access
- *   token: with each token request, refresh included, and with the
- *   authorization request of the implicit grant.
+ *   token that a grant of this library issues: with each token request,
+ *   refresh included, and with the authorization request of the implicit
+ *   grant.
  * - {@see RequestEvent::AUTHORIZATION_RESOURCES_RESOLVING} with the
  *   authorization request of the authorization code grant. This allows to
  *   refuse early or to set a default, but does not replace the check above.
  *
  * If no resources are requested the list is empty, and the token will be
  * unrestricted unless a listener sets a default or denies the request.
+ *
+ * A custom grant, or a subclass with its own respondToAccessTokenRequest(),
+ * that calls issueAccessToken() itself does not emit this event and ignores the
+ * `resource` parameter. It has to call getRequestedResources(),
+ * resolveResources(), setGrantedResources() if there is a refresh token, and
+ * issueResourceRestrictedAccessToken() instead. If the grant was approved
+ * earlier, as with a code, narrowResources() comes after the first one.
  */
 class RequestAccessTokenResourcesEvent extends RequestEvent
 {
@@ -97,6 +105,15 @@ class RequestAccessTokenResourcesEvent extends RequestEvent
     /**
      * Issue an unrestricted token, although the client asked for specific
      * resources or the grant is bound to some.
+     *
+     * With {@see RequestEvent::ACCESS_TOKEN_RESOURCES_RESOLVING} this applies to
+     * one access token. The refresh token keeps the resources, so the client can
+     * repeat them, and the restriction has to be removed again on each refresh.
+     *
+     * With {@see RequestEvent::AUTHORIZATION_RESOURCES_RESOLVING} the whole grant
+     * becomes unrestricted and the requested resources are forgotten. A client
+     * that repeats its `resource` with the token request then gets an
+     * `invalid_target` error. Use the other event if clients do that.
      */
     public function removeRestriction(): void
     {

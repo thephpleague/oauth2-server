@@ -550,6 +550,69 @@ class ResourceIndicatorsTest extends TestCase
         self::assertNull($this->resourcesOf($response));
     }
 
+    /**
+     * Some clients send the parameter with every request.
+     */
+    public function testClientCanRepeatItsResourceAfterTheRestrictionWasRemoved(): void
+    {
+        $server = $this->createServer();
+        $this->listen($server, static fn (RequestAccessTokenResourcesEvent $event) => $event->removeRestriction());
+
+        $initialRequests = [
+            ['grant_type' => 'password', 'username' => 'u', 'password' => 'p', 'resource' => self::A],
+            ['grant_type' => 'urn:ietf:params:oauth:grant-type:device_code', 'device_code' => 'device-code', 'resource' => self::A],
+            $this->codeExchange($this->authorize($server, [self::A])) + ['resource' => self::A],
+        ];
+
+        foreach ($initialRequests as $body) {
+            $response = $this->requestToken($server, $body);
+            self::assertNull($this->resourcesOf($response));
+            self::assertSame([self::A], $this->refreshTokenPayload($response)['resources'] ?? null);
+
+            $response = $this->refresh($server, $response, ['resource' => self::A]);
+            self::assertNull($this->resourcesOf($response));
+
+            // But no other one
+            $this->assertInvalidTarget($server, [
+                'grant_type'    => 'refresh_token',
+                'refresh_token' => $response['refresh_token'],
+                'resource'      => self::B,
+            ]);
+        }
+    }
+
+    public function testClientThatNeverAskedForAResourceCannotDoSoOnRefresh(): void
+    {
+        $server = $this->createServer();
+        $this->listen($server, static fn (RequestAccessTokenResourcesEvent $event) => $event->removeRestriction());
+
+        $response = $this->requestToken($server, ['grant_type' => 'password', 'username' => 'u', 'password' => 'p']);
+        self::assertArrayNotHasKey('resources', $this->refreshTokenPayload($response));
+
+        $this->assertInvalidTarget($server, [
+            'grant_type'    => 'refresh_token',
+            'refresh_token' => $response['refresh_token'],
+            'resource'      => self::A,
+        ]);
+    }
+
+    /**
+     * Documented in {@see RequestAccessTokenResourcesEvent::removeRestriction()}.
+     */
+    public function testRemovingTheRestrictionOfAnAuthorizationRequestForgetsTheResources(): void
+    {
+        $server = $this->createServer();
+        $this->listen(
+            $server,
+            static fn (RequestAccessTokenResourcesEvent $event) => $event->removeRestriction(),
+            RequestEvent::AUTHORIZATION_RESOURCES_RESOLVING
+        );
+        $code = $this->authorize($server, [self::A]);
+
+        $this->assertInvalidTarget($server, $this->codeExchange($code) + ['resource' => self::A]);
+        self::assertNull($this->resourcesOf($this->requestToken($server, $this->codeExchange($code))));
+    }
+
     public function testSettingResourcesRevertsAnExplicitRemoval(): void
     {
         $server = $this->createServer();
