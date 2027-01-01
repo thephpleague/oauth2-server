@@ -83,6 +83,9 @@ class ResourceServer
      * An exception of a subclass of OAuthServerException is never replaced. Use
      * the error type `invalid_token` in it if the challenge should say so.
      *
+     * An `access_denied` error with status 403 about a request with a token gets
+     * no challenge, because a new token would not help.
+     *
      * @throws LogicException If the challenge has no parameters
      */
     public function setBearerChallenge(BearerChallenge $challenge): void
@@ -119,12 +122,19 @@ class ResourceServer
             return $exception;
         }
 
+        $isDeniedToken = $exception->getErrorType() === 'access_denied' && $this->hasBearerToken($request);
+
+        // The token was understood, but access is refused for another reason. A
+        // challenge would ask the client for a new token, which does not help.
+        if ($isDeniedToken && $exception->getHttpStatusCode() === 403) {
+            return $exception;
+        }
+
         if (
-            $exception->getErrorType() === 'access_denied'
+            $isDeniedToken
             && $exception->getHttpStatusCode() === 401
             // The application may have its own handling for a subclass
             && $exception::class === OAuthServerException::class
-            && $this->hasBearerToken($request)
         ) {
             return $this->createInvalidToken($exception, $challenge);
         }

@@ -252,6 +252,27 @@ class ResourceServerTest extends TestCase
         self::assertSame('Bearer realm="api"', $original->getHttpHeaders()['WWW-Authenticate']);
     }
 
+    public function testForbiddenRequestWithTokenGetsNoChallenge(): void
+    {
+        $original = new OAuthServerException('No access to this tenant', 9, 'access_denied', 403);
+        $server = $this->createServer($original);
+        $server->setBearerChallenge($this->challenge());
+
+        self::assertSame($original, $this->reject($server, $this->bearerRequest()));
+
+        $response = $original->generateHttpResponse(new Response());
+
+        self::assertSame(403, $response->getStatusCode());
+        self::assertSame('access_denied', $this->decode($response)['error']);
+        self::assertFalse($response->hasHeader('WWW-Authenticate'));
+
+        // The client needs the challenge to find out how to get a token
+        self::assertStringStartsWith(
+            'Bearer realm="api", scope=',
+            $this->reject($server, new ServerRequest())->getHttpHeaders()['WWW-Authenticate']
+        );
+    }
+
     public function testServerErrorsAndRedirectsAreNotChallenged(): void
     {
         foreach (
