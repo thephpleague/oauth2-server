@@ -1057,9 +1057,12 @@ class TokenExchangeGrantTest extends TestCase
     public function testCustomResponseCanReadTheIssuedTokenType(): void
     {
         $responseType = new class () extends BearerTokenResponse {
+            // Must not get in the way of the property of the parent
+            public int $issuedTokenType = 1;
+
             public function generateHttpResponse(ResponseInterface $response): ResponseInterface
             {
-                $response->getBody()->write((string) json_encode(['issued_token_type' => $this->issuedTokenType]));
+                $response->getBody()->write((string) json_encode(['issued_token_type' => $this->getIssuedTokenType()]));
 
                 return $response;
             }

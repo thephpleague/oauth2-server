@@ -28,11 +28,7 @@ use function time;
 
 class BearerTokenResponse extends AbstractResponseType implements IssuedTokenTypeAwareInterface
 {
-    /**
-     * The `issued_token_type` of a token exchange. A subclass that builds its own response must add it and the scope, if
-     * it is not null (RFC 8693, section 2.2.1).
-     */
-    protected ?string $issuedTokenType = null;
+    private ?string $issuedTokenType = null;
 
     /**
      * {@inheritdoc}
@@ -40,6 +36,15 @@ class BearerTokenResponse extends AbstractResponseType implements IssuedTokenTyp
     public function setIssuedTokenType(string $issuedTokenType): void
     {
         $this->issuedTokenType = $issuedTokenType;
+    }
+
+    /**
+     * Get the `issued_token_type` of a token exchange. A subclass that builds its own response must add it and the scope,
+     * if it is not null (RFC 8693, section 2.2.1).
+     */
+    protected function getIssuedTokenType(): ?string
+    {
+        return $this->issuedTokenType;
     }
 
     public function generateHttpResponse(ResponseInterface $response): ResponseInterface
