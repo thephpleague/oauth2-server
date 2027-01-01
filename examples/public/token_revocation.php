@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 include __DIR__ . '/../vendor/autoload.php';
 
-use Laminas\Diactoros\Stream;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\TokenServer;
 use OAuth2ServerExamples\Repositories\AccessTokenRepository;
@@ -26,7 +25,7 @@ $app = new App([
 
         $publicKeyPath = 'file://' . __DIR__ . '/../public.key';
 
-        // Setup the authorization server
+        // Setup the token server
         return new TokenServer(
             $clientRepository,
             $accessTokenRepository,
@@ -46,10 +45,8 @@ $app->post('/revoke_token', function (ServerRequestInterface $request, ResponseI
     } catch (OAuthServerException $exception) {
         return $exception->generateHttpResponse($response);
     } catch (Exception $exception) {
-        $body = new Stream('php://temp', 'r+');
-        $body->write($exception->getMessage());
-
-        return $response->withStatus(500)->withBody($body);
+        // Tell the client that the token still exists and that it may retry (RFC 7009, section 2.2.1)
+        return $response->withStatus(503)->withHeader('Retry-After', '30');
     }
 });
 

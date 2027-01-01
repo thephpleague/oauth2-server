@@ -96,6 +96,8 @@ curl -X "POST" "http://localhost:4444/token_revocation.php/revoke_token" \
 
 ## Testing the token introspection example
 
+By default a client can only introspect its own tokens, and has to be confidential.
+
 Send the following cURL request. Replace `{{TOKEN}}` with an access token or a refresh token from another grant above:
 
 ```

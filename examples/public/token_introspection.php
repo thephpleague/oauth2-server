@@ -26,7 +26,7 @@ $app = new App([
 
         $publicKeyPath = 'file://' . __DIR__ . '/../public.key';
 
-        // Setup the authorization server
+        // Setup the token server
         return new TokenServer(
             $clientRepository,
             $accessTokenRepository,
