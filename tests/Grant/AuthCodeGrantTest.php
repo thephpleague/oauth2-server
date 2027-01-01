@@ -689,7 +689,7 @@ class AuthCodeGrantTest extends TestCase
                 'redirect_uri' => self::REDIRECT_URI,
                 'code'         => $this->cryptStub->doEncrypt(
                     json_encode([
-                        'auth_code_id' => uniqid('', true),
+                        'auth_code_id' => uniqid(),
                         'expire_time'  => time() + 3600,
                         'client_id'    => 'foo',
                         'user_id'      => '123',
@@ -770,7 +770,7 @@ class AuthCodeGrantTest extends TestCase
                 'client_secret' => 'bar',
                 'code'         => $this->cryptStub->doEncrypt(
                     json_encode([
-                        'auth_code_id' => uniqid('', true),
+                        'auth_code_id' => uniqid(),
                         'expire_time'  => time() + 3600,
                         'client_id'    => 'foo',
                         'user_id'      => '123',
