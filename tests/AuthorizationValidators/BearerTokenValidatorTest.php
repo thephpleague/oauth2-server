@@ -20,6 +20,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
+use function array_diff_key;
+use function array_flip;
 use function base64_encode;
 use function file_get_contents;
 use function implode;
@@ -288,6 +290,48 @@ class BearerTokenValidatorTest extends TestCase
     }
 
     /**
+     * Other JWTs that are signed with the same key must not be used as access tokens.
+     *
+     * @return array<string, array{array<string, mixed>, string[]}>
+     */
+    public static function otherJwtProvider(): array
+    {
+        return [
+            'without jti'                     => [[], ['jti']],
+            'jti is null'                     => [['jti' => null], []],
+            'jti is a number'                 => [['jti' => 5], []],
+            'jti is a list'                   => [['jti' => ['token-id']], []],
+            'OpenID Connect ID token'         => [['iss' => 'https://as.example', 'nonce' => 'n'], ['scopes']],
+            'OpenID Connect ID token, no jti' => [['iss' => 'https://as.example', 'nonce' => 'n'], ['scopes', 'jti']],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $claims
+     * @param string[]             $without
+     */
+    #[DataProvider('otherJwtProvider')]
+    public function testBearerTokenValidatorRejectsOtherJwt(array $claims, array $without): void
+    {
+        $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
+        $accessTokenRepository->expects(self::never())->method('isAccessTokenRevoked');
+
+        $validator = new BearerTokenValidator($accessTokenRepository);
+        $validator->setPublicKey(new CryptKey('file://' . __DIR__ . '/../Stubs/public.key'));
+
+        $jwt = self::signJwt($claims + ['aud' => 'client-id'], $without);
+
+        try {
+            $validator->validateAuthorization((new ServerRequest())->withHeader('authorization', 'Bearer ' . $jwt));
+            self::fail('The token was accepted');
+        } catch (OAuthServerException $e) {
+            self::assertSame('access_denied', $e->getErrorType());
+            self::assertSame(401, $e->getHttpStatusCode());
+            self::assertSame('The token is not an access token', $e->getHint());
+        }
+    }
+
+    /**
      * OpenSSL must not see an encrypted private key when it looks for a public key, or it asks for the pass phrase.
      */
     public function testKeyFileWithBothParts(): void
@@ -360,10 +404,12 @@ class BearerTokenValidatorTest extends TestCase
      * The builder of lcobucci/jwt refuses most of the malformed claims.
      *
      * @param array<string, mixed> $claims
+     * @param string[]             $without Claims to leave out
      */
-    private static function signJwt(array $claims): string
+    private static function signJwt(array $claims, array $without = []): string
     {
         $claims += ['jti' => 'token-id', 'sub' => 'user-id', 'scopes' => [], 'exp' => time() + 3600];
+        $claims = array_diff_key($claims, array_flip($without));
         $encode = static fn (string $data): string => rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
 
         $jwt = $encode('{"alg":"RS256","typ":"JWT"}') . '.' . $encode(json_encode($claims, JSON_THROW_ON_ERROR));

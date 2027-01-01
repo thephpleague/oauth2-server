@@ -134,22 +134,29 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
         }
 
         $claims = $token->claims();
+        $tokenId = $claims->get('jti');
+
+        // Other JWTs may be signed with the same key, e.g. an OpenID Connect ID token. Access tokens always have the
+        // "scopes" claim, even if it is empty.
+        if (is_string($tokenId) === false || $claims->has('scopes') === false) {
+            throw OAuthServerException::accessDenied('The token is not an access token');
+        }
+
+        // The first audience is reported as the client
         $clientId = ((array) $claims->get('aud'))[0] ?? null;
 
-        // The audience is reported as the client. Access tokens of this library always have one, other JWTs that were
-        // signed with the same key may not.
         if (is_string($clientId) === false || $clientId === '') {
             throw OAuthServerException::accessDenied('Access token has no audience');
         }
 
         // Check if token has been revoked
-        if ($this->accessTokenRepository->isAccessTokenRevoked($claims->get('jti'))) {
+        if ($this->accessTokenRepository->isAccessTokenRevoked($tokenId)) {
             throw OAuthServerException::accessDenied('Access token has been revoked');
         }
 
         // Return the request with additional attributes
         return $request
-            ->withAttribute('oauth_access_token_id', $claims->get('jti'))
+            ->withAttribute('oauth_access_token_id', $tokenId)
             ->withAttribute('oauth_client_id', $clientId)
             ->withAttribute('oauth_user_id', $claims->get('sub'))
             ->withAttribute('oauth_scopes', $claims->get('scopes'));
