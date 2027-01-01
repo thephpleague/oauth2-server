@@ -124,7 +124,7 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
         try {
             (new Validator())->assert($token, ...$this->constraints);
         } catch (RequiredConstraintsViolated $exception) {
-            throw OAuthServerException::invalidToken('Access token could not be verified', $exception);
+            throw OAuthServerException::invalidToken('Access token could not be verified', previous: $exception);
         }
 
         $claims = $this->getValidatedClaims($token);
