@@ -203,23 +203,19 @@ class AuthorizationServer implements EmitterAwareInterface
             }
 
             $responseType = $this->getResponseType();
+            $accessTokenTTL = $this->grantTypeAccessTokenTTL[$grantType->getIdentifier()];
             $dpopProof = $this->checkDPoPProof($request);
 
-            if ($dpopProof !== null) {
-                $claimProof = $this->createDPoPProofClaim($dpopProof);
-                $grantType = $this->withDPoP($grantType, $dpopProof->keyThumbprint, $claimProof);
-                $this->setDPoPKeyThumbprint($responseType, $dpopProof);
-            }
-
-            $tokenResponse = $grantType->respondToAccessTokenRequest(
-                $request,
-                $responseType,
-                $this->grantTypeAccessTokenTTL[$grantType->getIdentifier()]
-            );
-
             if ($dpopProof === null) {
-                return $tokenResponse->generateHttpResponse($response);
+                return $grantType
+                    ->respondToAccessTokenRequest($request, $responseType, $accessTokenTTL)
+                    ->generateHttpResponse($response);
             }
+
+            $claimProof = $this->createDPoPProofClaim($dpopProof);
+            $grantType = $this->withDPoP($grantType, $dpopProof->keyThumbprint, $claimProof);
+            $this->setDPoPKeyThumbprint($responseType, $dpopProof);
+            $tokenResponse = $grantType->respondToAccessTokenRequest($request, $responseType, $accessTokenTTL);
 
             // In case the grant has not done it. A proof must never be accepted without this
             $claimProof();

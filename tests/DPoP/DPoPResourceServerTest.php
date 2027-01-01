@@ -440,9 +440,9 @@ class DPoPResourceServerTest extends TestCase
         );
         $unproven = $request->withAttribute(DPoPTokenBinding::class, new DPoPTokenBinding(null));
 
-        foreach ([[$proven, $acceptedWithProof], [$unproven, $acceptedWithoutProof], [$request, $acceptedWithoutProof]] as [$request, $accepted]) {
+        foreach ([[$proven, $acceptedWithProof], [$unproven, $acceptedWithoutProof], [$request, $acceptedWithoutProof]] as [$checkedRequest, $accepted]) {
             try {
-                DPoPTokenBinding::check($request, $confirmation);
+                DPoPTokenBinding::check($checkedRequest, $confirmation);
                 self::assertTrue($accepted);
             } catch (OAuthServerException $exception) {
                 self::assertFalse($accepted);
