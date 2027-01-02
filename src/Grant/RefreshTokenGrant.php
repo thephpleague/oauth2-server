@@ -27,7 +27,6 @@ use Psr\Http\Message\ServerRequestInterface;
 use function implode;
 use function in_array;
 use function json_decode;
-use function time;
 
 /**
  * Refresh token grant.
@@ -121,7 +120,7 @@ class RefreshTokenGrant extends AbstractGrant
             throw OAuthServerException::invalidRefreshToken('Token is not linked to client');
         }
 
-        if ($refreshTokenData['expire_time'] < time()) {
+        if ($refreshTokenData['expire_time'] < $this->now()->getTimestamp()) {
             throw OAuthServerException::invalidRefreshToken('Token has expired');
         }
 

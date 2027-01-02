@@ -26,7 +26,6 @@ use Psr\Http\Message\ServerRequestInterface;
 use function count;
 use function is_array;
 use function is_null;
-use function time;
 
 class ImplicitGrant extends AbstractAuthorizeGrant
 {
@@ -181,7 +180,7 @@ class ImplicitGrant extends AbstractAuthorizeGrant
                     [
                         'access_token' => $accessToken->toString(),
                         'token_type'   => 'Bearer',
-                        'expires_in'   => $accessToken->getExpiryDateTime()->getTimestamp() - time(),
+                        'expires_in'   => $accessToken->getExpiryDateTime()->getTimestamp() - $this->now()->getTimestamp(),
                         'state'        => $authorizationRequest->getState(),
                     ],
                     $this->queryDelimiter

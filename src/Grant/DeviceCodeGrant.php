@@ -36,7 +36,6 @@ use TypeError;
 use function is_null;
 use function random_int;
 use function strlen;
-use function time;
 
 /**
  * Device Code grant class.
@@ -149,7 +148,7 @@ class DeviceCodeGrant extends AbstractGrant
         if (is_null($deviceCodeEntity->getUserIdentifier())) {
             $shouldSlowDown = $this->deviceCodePolledTooSoon($deviceCodeEntity->getLastPolledAt());
 
-            $deviceCodeEntity->setLastPolledAt(new DateTimeImmutable());
+            $deviceCodeEntity->setLastPolledAt($this->now());
             $this->deviceCodeRepository->persistDeviceCode($deviceCodeEntity);
 
             if ($shouldSlowDown) {
@@ -205,7 +204,7 @@ class DeviceCodeGrant extends AbstractGrant
             throw OAuthServerException::invalidGrant();
         }
 
-        if (time() > $deviceCodeEntity->getExpiryDateTime()->getTimestamp()) {
+        if ($this->now()->getTimestamp() > $deviceCodeEntity->getExpiryDateTime()->getTimestamp()) {
             throw OAuthServerException::expiredToken('device_code');
         }
 
@@ -222,7 +221,7 @@ class DeviceCodeGrant extends AbstractGrant
 
     private function deviceCodePolledTooSoon(?DateTimeImmutable $lastPoll): bool
     {
-        return $lastPoll !== null && $lastPoll->getTimestamp() + $this->retryInterval > time();
+        return $lastPoll !== null && $lastPoll->getTimestamp() + $this->retryInterval > $this->now()->getTimestamp();
     }
 
     /**
@@ -263,7 +262,7 @@ class DeviceCodeGrant extends AbstractGrant
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
         $deviceCode = $this->deviceCodeRepository->getNewDeviceCode();
-        $deviceCode->setExpiryDateTime((new DateTimeImmutable())->add($deviceCodeTTL));
+        $deviceCode->setExpiryDateTime($this->now()->add($deviceCodeTTL));
         $deviceCode->setClient($client);
         $deviceCode->setVerificationUri($verificationUri);
         $deviceCode->setInterval($this->retryInterval);

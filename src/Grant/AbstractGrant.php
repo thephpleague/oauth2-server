@@ -41,6 +41,7 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\DeviceCodeResponse;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use LogicException;
+use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use TypeError;
 
@@ -85,6 +86,8 @@ abstract class AbstractGrant implements GrantTypeInterface
     protected string $defaultScope;
 
     protected bool $revokeRefreshTokens = true;
+
+    protected ?ClockInterface $clock = null;
 
     public function setClientRepository(ClientRepositoryInterface $clientRepository): void
     {
@@ -140,6 +143,23 @@ abstract class AbstractGrant implements GrantTypeInterface
     public function revokeRefreshTokens(bool $willRevoke): void
     {
         $this->revokeRefreshTokens = $willRevoke;
+    }
+
+    /**
+     * Set the clock used to calculate token expiry times.
+     *
+     * Injecting a PSR-20 clock makes expiry behaviour testable (for example
+     * with a fixed or mocked clock). When no clock is set, the current
+     * system time is used, preserving the previous behaviour.
+     */
+    public function setClock(ClockInterface $clock): void
+    {
+        $this->clock = $clock;
+    }
+
+    protected function now(): DateTimeImmutable
+    {
+        return $this->clock?->now() ?? new DateTimeImmutable();
     }
 
     /**
@@ -423,7 +443,7 @@ abstract class AbstractGrant implements GrantTypeInterface
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
         $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
-        $accessToken->setExpiryDateTime((new DateTimeImmutable())->add($accessTokenTTL));
+        $accessToken->setExpiryDateTime($this->now()->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
 
         while ($maxGenerationAttempts-- > 0) {
@@ -462,7 +482,7 @@ abstract class AbstractGrant implements GrantTypeInterface
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
         $authCode = $this->authCodeRepository->getNewAuthCode();
-        $authCode->setExpiryDateTime((new DateTimeImmutable())->add($authCodeTTL));
+        $authCode->setExpiryDateTime($this->now()->add($authCodeTTL));
         $authCode->setClient($client);
         $authCode->setUserIdentifier($userIdentifier);
 
@@ -507,7 +527,7 @@ abstract class AbstractGrant implements GrantTypeInterface
             return null;
         }
 
-        $refreshToken->setExpiryDateTime((new DateTimeImmutable())->add($this->refreshTokenTTL));
+        $refreshToken->setExpiryDateTime($this->now()->add($this->refreshTokenTTL));
         $refreshToken->setAccessToken($accessToken);
 
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
