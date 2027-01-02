@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Use PSR-20 clock interface for grant times to improve tesability (PR #1538)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
