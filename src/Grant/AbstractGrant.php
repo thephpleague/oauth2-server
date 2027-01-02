@@ -422,7 +422,7 @@ abstract class AbstractGrant implements GrantTypeInterface
      * @param ScopeEntityInterface[] $scopes
      *
      * @throws OAuthServerException
-     * @throws LogicException If the access token cannot be issued
+     * @throws LogicException       If the access token cannot be issued
      */
     protected function createCheckedAccessToken(
         DateInterval $accessTokenTTL,
