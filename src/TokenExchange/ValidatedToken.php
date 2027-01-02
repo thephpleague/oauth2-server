@@ -60,8 +60,10 @@ final class ValidatedToken
      */
     public function getSubject(): string
     {
-        /** @var non-empty-string */
-        return $this->subject;
+        /** @var non-empty-string $subject */
+        $subject = $this->subject;
+
+        return $subject;
     }
 
     /**
