@@ -121,7 +121,7 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant
      * @param string                 $redirectUri Where to send an `invalid_target` error
      *
      * @throws OAuthServerException
-     * @throws LogicException When the authorization request implementation cannot carry the resources
+     * @throws LogicException       When the authorization request implementation cannot carry the resources
      */
     protected function applyResourcesToAuthorizationRequest(
         AuthorizationRequestInterface $authorizationRequest,
