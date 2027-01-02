@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
-- OAuth 2.0 Protected Resource Metadata (RFC 9728) with `ProtectedResourceMetadata` (PR #XXXX)
-- Opt-in `WWW-Authenticate: Bearer` challenges (RFC 6750 section 3) for requests rejected by the resource server with `ResourceServer::setBearerChallenge()` (PR #XXXX)
-- `insufficient_scope` and `invalid_token` errors for resource servers with `OAuthServerException::insufficientScope()`, `OAuthServerException::invalidToken()` and `ResourceServer::insufficientScope()` (PR #XXXX)
+- OAuth 2.0 Protected Resource Metadata (RFC 9728) with `ProtectedResourceMetadata` (PR #1546)
+- Opt-in `WWW-Authenticate: Bearer` challenges (RFC 6750 section 3) for requests rejected by the resource server with `ResourceServer::setBearerChallenge()` (PR #1546)
+- `insufficient_scope` and `invalid_token` errors for resource servers with `OAuthServerException::insufficientScope()`, `OAuthServerException::invalidToken()` and `ResourceServer::insufficientScope()` (PR #1546)
 
 ## [9.5.0] - 2026-11-20
 
