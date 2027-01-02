@@ -22,7 +22,6 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 use function array_keys;
-use function array_values;
 use function chr;
 use function explode;
 use function hash;
@@ -32,7 +31,6 @@ use function mt_rand;
 use function mt_srand;
 use function openssl_pkey_get_details;
 use function openssl_pkey_get_public;
-use function ord;
 use function str_repeat;
 use function strlen;
 use function strtoupper;
