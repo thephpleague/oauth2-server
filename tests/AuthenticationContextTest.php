@@ -51,7 +51,7 @@ class AuthenticationContextTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed>                  $claims
+     * @param array<string, mixed>                      $claims
      * @param array{acr?: string, auth_time?: int}|null $expected
      */
     #[DataProvider('claims')]
