@@ -56,7 +56,11 @@ class PasswordGrantTest extends TestCase
 
         $userRepositoryMock = $this->getMockBuilder(UserRepositoryInterface::class)->getMock();
         $userEntity = new UserEntity();
-        $userRepositoryMock->method('getUserEntityByUserCredentials')->willReturn($userEntity);
+        $userRepositoryMock
+            ->expects(self::once())
+            ->method('getUserEntityByUserCredentials')
+            ->with('foo', ' bar ')
+            ->willReturn($userEntity);
 
         $refreshTokenRepositoryMock = $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock();
         $refreshTokenRepositoryMock->method('persistNewRefreshToken')->willReturnSelf();
@@ -99,7 +103,7 @@ class PasswordGrantTest extends TestCase
             'client_id'     => 'foo',
             'client_secret' => 'bar',
             'username'      => 'foo',
-            'password'      => 'bar',
+            'password'      => ' bar ',
         ]);
 
         $responseType = new StubResponseType();
