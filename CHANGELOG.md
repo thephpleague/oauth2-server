@@ -9,10 +9,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
-- Support for RFC 8707 resource indicators in all grants. Requests with a `resource` parameter now require an access token entity that implements `ResourceRestrictedTokenInterface`; the parameter used to be ignored (PR #XXXX)
-- `RequestAccessTokenResourcesEvent` to restrict, default or deny the requested resources (PR #XXXX)
-- `BearerTokenValidator::setResourceIdentifiers()` to reject access tokens that are not bound to the resource server (PR #XXXX)
-- A `LogicException` if a subclass of `AuthCodeGrant`, `ImplicitGrant` or `BearerTokenResponse` that builds its own authorization code, access token or refresh token payload loses the resources (PR #XXXX)
+- Support for RFC 8707 resource indicators in all grants. Requests with a `resource` parameter now require an access token entity that implements `ResourceRestrictedTokenInterface`; the parameter used to be ignored (PR #1548)
+- `RequestAccessTokenResourcesEvent` to restrict, default or deny the requested resources (PR #1548)
+- `BearerTokenValidator::setResourceIdentifiers()` to reject access tokens that are not bound to the resource server (PR #1548)
+- A `LogicException` if a subclass of `AuthCodeGrant`, `ImplicitGrant` or `BearerTokenResponse` that builds its own authorization code, access token or refresh token payload loses the resources (PR #1548)
 
 ### Changed
 
