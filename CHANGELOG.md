@@ -9,15 +9,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
-- `AuthCodeGrant::requireCodeChallengeForAllClients()` to require PKCE for confidential clients too (PR #XXXX)
-- `AuthCodeGrant::disablePlainCodeChallengeMethod()` to accept only the `S256` code challenge method, and `AuthCodeGrant::getCodeChallengeMethods()` to list the accepted methods (PR #XXXX)
-- Optional `AuthCodeClaimRepositoryInterface`, `RefreshTokenClaimRepositoryInterface` and `DeviceCodeClaimRepositoryInterface`, which let a repository use up an authorization code, refresh token or device code atomically so that concurrent requests can't redeem it twice (PR #XXXX)
-- `RequestEvent::AUTH_CODE_REUSED` and `RequestEvent::REFRESH_TOKEN_REUSED` events, emitted when a used authorization code or refresh token is presented by the client it was issued to, for a code also with the right redirect URI and code verifier (PR #XXXX)
+- `AuthCodeGrant::requireCodeChallengeForAllClients()` to require PKCE for confidential clients too (PR #1544)
+- `AuthCodeGrant::disablePlainCodeChallengeMethod()` to accept only the `S256` code challenge method, and `AuthCodeGrant::getCodeChallengeMethods()` to list the accepted methods (PR #1544)
+- Optional `AuthCodeClaimRepositoryInterface`, `RefreshTokenClaimRepositoryInterface` and `DeviceCodeClaimRepositoryInterface`, which let a repository use up an authorization code, refresh token or device code atomically so that concurrent requests can't redeem it twice (PR #1544)
+- `RequestEvent::AUTH_CODE_REUSED` and `RequestEvent::REFRESH_TOKEN_REUSED` events, emitted when a used authorization code or refresh token is presented by the client it was issued to, for a code also with the right redirect URI and code verifier (PR #1544)
 
 ### Fixed
 
 - Exceptions of repositories and of listeners for a reused authorization code are no longer reported as a problem with the authorization code (PR #1533)
-- An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check (PR #XXXX)
+- An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check (PR #1544)
 
 ## [9.5.0] - 2026-11-20
 
