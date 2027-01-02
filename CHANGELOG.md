@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and OpenSSL no longer asks for a pass phrase on the terminal if the one of an encrypted private key is wrong or missing. If the same file has a public key or certificate, that is used (Issue #740)
 - `CryptKey` no longer raises a notice for public key files that everybody can read, only if everybody can write them (Issue #1118)
 - `BearerTokenValidator` rejects other JWTs that are signed with the same key, such as OpenID Connect ID tokens: those without a string as `jti`, which raised a `TypeError`, those without `scopes`, and those without an audience, which raised a PHP warning and set `oauth_client_id` to `null` (Related to issue #857)
-- Authorization codes and refresh tokens with more than 2,097,152 characters are refused with `invalid_grant` before they are decrypted. Anyone who knew the identifier of a public client could keep a process busy for seconds with a request of a few megabytes (PR #XXXX)
+- Authorization codes and refresh tokens with more than 2,097,152 characters are refused with `invalid_grant` before they are decrypted. Anyone who knew the identifier of a public client could keep a process busy for seconds with a request of a few megabytes (PR #1540)
 
 ## [9.5.0] - 2026-11-20
 
